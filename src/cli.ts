@@ -51,7 +51,7 @@ export function buildCli(): Command {
     .description(
       'Zero-config CLI record-and-replay proxy, chaos tester, and CI drift harness for MCP servers',
     )
-    .version('0.2.1')
+    .version('0.2.2')
     .enablePositionalOptions();
 
   program

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-11
+
+### Added
+- Multi-stage `Dockerfile` and `.dockerignore` for container distribution (`ghcr.io/qmmughal/mcp-vcr`).
+- Automated multi-channel publishing in `.github/workflows/release.yml`:
+  - GitHub Release `.tgz` tarball attachment (`mcp-vcr-0.2.2.tgz`)
+  - Scoped GitHub Packages release (`@qmmughal/mcp-vcr`)
+  - GitHub Container Registry image (`ghcr.io/qmmughal/mcp-vcr`)
+  - npmjs.org provenance publish (`NPM_TOKEN`)
+
 ## [0.2.1] - 2026-12-11
 
 ### Changed

@@ -4,7 +4,7 @@
 
 Repository: https://github.com/qmmughal/mcp-vcr
 License: MIT
-Version: 0.2.1
+Version: 0.2.2
 Runtime: Node.js >= 20 (ESM, TypeScript)
 Install / Run: `npx mcp-vcr`
 
@@ -53,7 +53,14 @@ Testing MCP servers and MCP-powered AI agent clients in CI/CD is normally slow, 
 - Launches a local zero-dependency dark-mode SPA to inspect interactions, `<REDACTED>` pills, schema lint issues, and side-by-side diffs.
 
 ## Reusable GitHub Action (`action.yml`)
-`uses: qmmughal/mcp-vcr@v0.2.1` with `cassette`, `command` or `target`, `ignore-fields`, `validate-schema`, `format`, and `report-file` inputs.
+`uses: qmmughal/mcp-vcr@v0.2.2` with `cassette`, `command` or `target`, `ignore-fields`, `validate-schema`, `format`, and `report-file` inputs.
+
+## Distribution Channels
+- npmjs.org: `npx mcp-vcr`
+- GitHub Packages: `npm install @qmmughal/mcp-vcr --registry=https://npm.pkg.github.com`
+- Docker (GHCR): `docker run --rm -i ghcr.io/qmmughal/mcp-vcr:latest`
+- GitHub Release Tarball: `https://github.com/qmmughal/mcp-vcr/releases/latest`
+- GitHub Marketplace Action: `uses: qmmughal/mcp-vcr@v0.2.2`
 
 ## Programmatic Exports
 - Core (`mcp-vcr`): `recordSession`, `replaySession`, `verifySession`, `recordHttpSession`, `replayHttpSession`, `inspectCassette`, `auditCassette`, `validateCassetteSchema`, `wrapClientConfig`, `unwrapClientConfig`, `startUiServer`, `ChaosEngine`, `createRedactor`, `CassetteMatcher`, `LineBufferedJsonRpcParser`.
