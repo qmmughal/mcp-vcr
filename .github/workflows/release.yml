@@ -56,10 +56,11 @@ jobs:
             const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
             pkg.name = '@qmmughal/mcp-vcr';
             pkg.publishConfig = { registry: 'https://npm.pkg.github.com' };
+            if (pkg.scripts) delete pkg.scripts.prepublishOnly;
             fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
           "
           printf "@qmmughal:registry=https://npm.pkg.github.com\n//npm.pkg.github.com/:_authToken=%s\n" "$NODE_AUTH_TOKEN" > "$TMP_NPMRC"
-          npm publish "$TMP_PKG" --userconfig "$TMP_NPMRC" --access public
+          npm publish "$TMP_PKG" --userconfig "$TMP_NPMRC" --ignore-scripts --access public
           rm -rf "$TMP_PKG" "$TMP_NPMRC"
 
       - name: Publish to npmjs.org (when NPM_TOKEN is configured)
