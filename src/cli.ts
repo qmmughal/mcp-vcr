@@ -3,11 +3,33 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { Command } from 'commander';
 import pc from 'picocolors';
+import { loadCassette } from './cassette.js';
+import {
+  parseInjectErrorRules,
+  parseTimeoutToolRules,
+} from './chaos.js';
+import {
+  recordHttpSession,
+  replayHttpSession,
+} from './http-transport.js';
+import {
+  auditCassette,
+  fixCassetteSecrets,
+  formatAuditReport,
+  formatInspectReport,
+  inspectCassette,
+} from './inspector.js';
 import { parseRedactKeys } from './redactor.js';
 import { recordSession } from './recorder.js';
 import { replaySession } from './replayer.js';
-import type { MatchMode } from './types.js';
+import {
+  formatSchemaReport,
+  validateCassetteSchema,
+} from './schema-validator.js';
+import type { MatchMode, ReportFormat } from './types.js';
+import { startUiServer } from './ui-server.js';
 import { verifySession } from './verifier.js';
+import { unwrapClientConfig, wrapClientConfig } from './wrapper.js';
 
 function parseCommaList(raw?: string): string[] {
   if (!raw) return [];
@@ -17,20 +39,26 @@ function parseCommaList(raw?: string): string[] {
     .filter((item) => item.length > 0);
 }
 
+function collectRepeatable(value: string, previous: string[]): string[] {
+  return [...previous, value];
+}
+
 export function buildCli(): Command {
   const program = new Command();
 
   program
     .name('mcp-vcr')
     .description(
-      'Zero-config CLI record-and-replay proxy and CI drift testing harness for MCP servers',
+      'Zero-config CLI record-and-replay proxy, chaos tester, and CI drift harness for MCP servers',
     )
-    .version('0.1.0')
+    .version('0.2.0')
     .enablePositionalOptions();
 
   program
     .command('record')
-    .description('Proxy stdio traffic to an MCP server and record a cassette')
+    .description(
+      'Proxy stdio or Streamable HTTP/SSE traffic to an MCP server and record a cassette',
+    )
     .requiredOption('--cassette <path>', 'Output cassette file path (.yaml or .json)')
     .option(
       '--redact <keys>',
@@ -41,16 +69,59 @@ export function buildCli(): Command {
       'Only record standard MCP methods and exit non-zero on malformed frames or unanswered requests',
       false,
     )
+    .option(
+      '--target <url>',
+      'Upstream Streamable HTTP / SSE MCP server URL (starts a local HTTP recording proxy)',
+    )
+    .option(
+      '--port <port>',
+      'Local port for HTTP recording proxy when --target is used (default: 0 ephemeral)',
+      '0',
+    )
     .passThroughOptions()
-    .argument('<command...>', 'Target MCP server command and arguments')
+    .argument('[command...]', 'Target stdio MCP server command and arguments')
     .action(
       async (
         commandParts: string[],
-        opts: { cassette: string; redact?: string; strict?: boolean },
+        opts: {
+          cassette: string;
+          redact?: string;
+          strict?: boolean;
+          target?: string;
+          port: string;
+        },
       ) => {
+        if (opts.target) {
+          const port = Number(opts.port);
+          if (!Number.isInteger(port) || port < 0) {
+            throw new Error(`Invalid --port "${opts.port}".`);
+          }
+          const proxy = await recordHttpSession({
+            cassettePath: opts.cassette,
+            targetUrl: opts.target,
+            port,
+            redactKeys: parseRedactKeys(opts.redact),
+            strict: Boolean(opts.strict),
+            registerSignalHandlers: true,
+          });
+          process.stdout.write(
+            `${pc.green('mcp-vcr HTTP record proxy listening')} at ${pc.cyan(proxy.url)} -> ${opts.target}\nPress Ctrl+C to save cassette and exit.\n`,
+          );
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              void proxy.close().then(() => resolve());
+            };
+            process.once('SIGINT', done);
+            process.once('SIGTERM', done);
+          });
+          return;
+        }
+
         const [command, ...args] = commandParts;
         if (!command) {
-          throw new Error('Missing target MCP server command');
+          throw new Error(
+            'Missing target MCP server command (or pass --target <url> for HTTP/SSE mode)',
+          );
         }
         const result = await recordSession({
           cassettePath: opts.cassette,
@@ -66,7 +137,7 @@ export function buildCli(): Command {
   program
     .command('replay')
     .description(
-      'Replay recorded MCP responses over stdio without spawning the real server',
+      'Replay recorded MCP responses over stdio or HTTP without spawning the real server',
     )
     .requiredOption('--cassette <path>', 'Input cassette file path (.yaml or .json)')
     .option(
@@ -84,12 +155,42 @@ export function buildCli(): Command {
       'Exit with non-zero code if any incoming request misses the cassette',
       false,
     )
+    .option(
+      '--port <port>',
+      'Serve replay over Streamable HTTP on this local port instead of stdio',
+    )
+    .option(
+      '--fail-rate <rate>',
+      'Chaos mode: probability (0..1) of injecting a JSON-RPC error',
+      '0',
+    )
+    .option(
+      '--chaos-seed <seed>',
+      'Deterministic PRNG seed for reproducible --fail-rate chaos runs',
+    )
+    .option(
+      '--inject-error <rule>',
+      'Chaos mode: inject error for tool/method (<target|*>:<code>:<message>)',
+      collectRepeatable,
+      [],
+    )
+    .option(
+      '--timeout-tool <rule>',
+      'Chaos mode: add extra delay to tool/method (<target|*>:<ms>)',
+      collectRepeatable,
+      [],
+    )
     .action(
       async (opts: {
         cassette: string;
         mode: string;
         latency: string;
         failOnMiss?: boolean;
+        port?: string;
+        failRate: string;
+        chaosSeed?: string;
+        injectError: string[];
+        timeoutTool: string[];
       }) => {
         if (opts.mode !== 'strict' && opts.mode !== 'fuzzy') {
           throw new Error(
@@ -102,11 +203,60 @@ export function buildCli(): Command {
             `Invalid --latency "${opts.latency}". Expected a non-negative number.`,
           );
         }
+        const failRate = Number(opts.failRate);
+        if (!Number.isFinite(failRate) || failRate < 0 || failRate > 1) {
+          throw new Error(
+            `Invalid --fail-rate "${opts.failRate}". Expected a number between 0 and 1.`,
+          );
+        }
+        const seed =
+          opts.chaosSeed !== undefined ? Number(opts.chaosSeed) : undefined;
+        if (seed !== undefined && !Number.isFinite(seed)) {
+          throw new Error(`Invalid --chaos-seed "${opts.chaosSeed}".`);
+        }
+
+        const chaos = {
+          failRate,
+          ...(seed !== undefined ? { seed } : {}),
+          injectErrors: parseInjectErrorRules(opts.injectError),
+          timeoutTools: parseTimeoutToolRules(opts.timeoutTool),
+        };
+
+        if (opts.port !== undefined) {
+          const port = Number(opts.port);
+          if (!Number.isInteger(port) || port < 0) {
+            throw new Error(`Invalid --port "${opts.port}".`);
+          }
+          const server = await replayHttpSession({
+            cassettePath: opts.cassette,
+            port,
+            mode: opts.mode as MatchMode,
+            latencyMs,
+            failOnMiss: Boolean(opts.failOnMiss),
+            chaos,
+          });
+          process.stdout.write(
+            `${pc.green('mcp-vcr HTTP replay server listening')} at ${pc.cyan(server.url)}\nPress Ctrl+C to stop.\n`,
+          );
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              void server.close().then((stats) => {
+                process.exitCode = stats.exitCode;
+                resolve();
+              });
+            };
+            process.once('SIGINT', done);
+            process.once('SIGTERM', done);
+          });
+          return;
+        }
+
         const result = await replaySession({
           cassettePath: opts.cassette,
           mode: opts.mode as MatchMode,
           latencyMs,
           failOnMiss: Boolean(opts.failOnMiss),
+          chaos,
         });
         process.exitCode = result.exitCode;
       },
@@ -127,31 +277,266 @@ export function buildCli(): Command {
       'Per-request timeout in milliseconds',
       '10000',
     )
+    .option(
+      '--target <url>',
+      'Verify a live Streamable HTTP / SSE MCP server URL instead of spawning a stdio command',
+    )
+    .option(
+      '-u, --update',
+      'Update cassette responses in place when live responses drift (preserves redaction)',
+      false,
+    )
+    .option(
+      '--format <format>',
+      'Report output format: text, markdown, junit, or json',
+      'text',
+    )
+    .option(
+      '--report-file <path>',
+      'Write formatted verification report to a file',
+    )
+    .option(
+      '--github-summary',
+      'Append Markdown verification summary to $GITHUB_STEP_SUMMARY when running in GitHub Actions',
+      false,
+    )
+    .option(
+      '--validate-schema',
+      'Also validate live responses against the MCP JSON-RPC 2.0 specification',
+      false,
+    )
     .passThroughOptions()
-    .argument('<command...>', 'Target MCP server command and arguments')
+    .argument('[command...]', 'Target stdio MCP server command and arguments')
     .action(
       async (
         commandParts: string[],
-        opts: { cassette: string; ignoreFields?: string; timeout: string },
+        opts: {
+          cassette: string;
+          ignoreFields?: string;
+          timeout: string;
+          target?: string;
+          update?: boolean;
+          format: string;
+          reportFile?: string;
+          githubSummary?: boolean;
+          validateSchema?: boolean;
+        },
       ) => {
-        const [command, ...args] = commandParts;
-        if (!command) {
-          throw new Error('Missing target MCP server command');
+        if (
+          opts.format !== 'text' &&
+          opts.format !== 'markdown' &&
+          opts.format !== 'junit' &&
+          opts.format !== 'json'
+        ) {
+          throw new Error(
+            `Invalid --format "${opts.format}". Expected text, markdown, junit, or json.`,
+          );
         }
+
+        const [command, ...args] = commandParts;
+        if (!opts.target && !command) {
+          throw new Error(
+            'Missing target MCP server command (or pass --target <url> for HTTP/SSE mode)',
+          );
+        }
+
         const timeoutMs = Number(opts.timeout);
         if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
           throw new Error(
             `Invalid --timeout "${opts.timeout}". Expected a positive number.`,
           );
         }
+
         const result = await verifySession({
           cassettePath: opts.cassette,
-          command,
-          args,
+          ...(opts.target ? { targetUrl: opts.target } : { command, args }),
           ignoreFields: parseCommaList(opts.ignoreFields),
           timeoutMs,
+          update: Boolean(opts.update),
+          format: opts.format as ReportFormat,
+          reportFile: opts.reportFile,
+          githubSummary: Boolean(opts.githubSummary),
+          validateSchema: Boolean(opts.validateSchema),
         });
         process.exitCode = result.exitCode;
+      },
+    );
+
+  program
+    .command('inspect')
+    .description(
+      'Profile cassette payload sizes, estimated LLM token bloat, latency, and redaction counts',
+    )
+    .requiredOption('--cassette <path>', 'Cassette file path (.yaml or .json)')
+    .option(
+      '--token-budget <tokens>',
+      'Warn on interactions exceeding this estimated token count',
+      '2000',
+    )
+    .option('--json', 'Output inspection profile as JSON', false)
+    .action((opts: { cassette: string; tokenBudget: string; json?: boolean }) => {
+      const budget = Number(opts.tokenBudget);
+      if (!Number.isFinite(budget) || budget <= 0) {
+        throw new Error(`Invalid --token-budget "${opts.tokenBudget}".`);
+      }
+      const cassette = loadCassette(opts.cassette);
+      const result = inspectCassette(cassette, budget);
+      if (opts.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        process.stdout.write(formatInspectReport(result));
+      }
+    });
+
+  program
+    .command('audit')
+    .description(
+      'Scan a cassette for unredacted secrets/tokens (ideal for pre-commit and CI security gates)',
+    )
+    .requiredOption('--cassette <path>', 'Cassette file path (.yaml or .json)')
+    .option(
+      '--redact <keys>',
+      'Additional comma-separated sensitive field names to audit',
+    )
+    .option('--fix', 'Redact any discovered secrets in place and save cassette', false)
+    .option('--json', 'Output audit result as JSON', false)
+    .action(
+      (opts: {
+        cassette: string;
+        redact?: string;
+        fix?: boolean;
+        json?: boolean;
+      }) => {
+        const extraKeys = parseRedactKeys(opts.redact);
+        if (opts.fix) {
+          const { fixedCount } = fixCassetteSecrets(opts.cassette, extraKeys);
+          const updated = auditCassette(loadCassette(opts.cassette), extraKeys);
+          if (opts.json) {
+            process.stdout.write(
+              `${JSON.stringify({ fixedCount, ...updated }, null, 2)}\n`,
+            );
+          } else {
+            process.stdout.write(
+              fixedCount > 0
+                ? `${pc.green(`Redacted ${fixedCount} unredacted field(s) in ${opts.cassette}.`)}\n`
+                : `${pc.green(`No unredacted secrets found in ${opts.cassette}.`)}\n`,
+            );
+          }
+          process.exitCode = updated.clean ? 0 : 1;
+          return;
+        }
+
+        const result = auditCassette(loadCassette(opts.cassette), extraKeys);
+        if (opts.json) {
+          process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+        } else {
+          process.stdout.write(formatAuditReport(result));
+        }
+        process.exitCode = result.clean ? 0 : 1;
+      },
+    );
+
+  program
+    .command('lint')
+    .description(
+      'Validate recorded MCP responses against JSON-RPC 2.0 and MCP protocol schemas',
+    )
+    .requiredOption('--cassette <path>', 'Cassette file path (.yaml or .json)')
+    .option('--strict', 'Treat schema warnings (such as missing descriptions) as errors', false)
+    .option('--json', 'Output schema lint result as JSON', false)
+    .action((opts: { cassette: string; strict?: boolean; json?: boolean }) => {
+      const result = validateCassetteSchema(loadCassette(opts.cassette));
+      const failed = opts.strict
+        ? result.errorCount > 0 || result.warningCount > 0
+        : !result.valid;
+      if (opts.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        process.stdout.write(formatSchemaReport(result));
+      }
+      process.exitCode = failed ? 1 : 0;
+    });
+
+  program
+    .command('wrap')
+    .description(
+      'Wrap an MCP server entry in Claude Desktop / Cursor / Windsurf config to record live traffic',
+    )
+    .requiredOption('--config <path>', 'Path to claude_desktop_config.json or .cursor/mcp.json')
+    .requiredOption('--server <name>', 'Server key inside mcpServers')
+    .requiredOption('--cassette <path>', 'Output cassette path for recorded session')
+    .option('--redact <keys>', 'Comma-separated keys to redact during recording')
+    .option('--strict', 'Enable --strict recording mode', false)
+    .option('--bin <command>', 'mcp-vcr executable override (default: npx)')
+    .action(
+      (opts: {
+        config: string;
+        server: string;
+        cassette: string;
+        redact?: string;
+        strict?: boolean;
+        bin?: string;
+      }) => {
+        const res = wrapClientConfig({
+          configPath: opts.config,
+          serverName: opts.server,
+          cassettePath: opts.cassette,
+          redactKeys: parseRedactKeys(opts.redact),
+          strict: Boolean(opts.strict),
+          vcrBin: opts.bin,
+        });
+        process.stdout.write(
+          `${pc.green('Wrapped')} "${res.serverName}" in ${res.configPath} -> recording to ${res.cassettePath}\n`,
+        );
+      },
+    );
+
+  program
+    .command('unwrap')
+    .description(
+      'Restore an MCP server entry previously wrapped with mcp-vcr wrap',
+    )
+    .requiredOption('--config <path>', 'Path to claude_desktop_config.json or .cursor/mcp.json')
+    .requiredOption('--server <name>', 'Server key inside mcpServers')
+    .action((opts: { config: string; server: string }) => {
+      const res = unwrapClientConfig({
+        configPath: opts.config,
+        serverName: opts.server,
+      });
+      process.stdout.write(
+        `${pc.green('Restored')} original command for "${res.serverName}" in ${res.configPath}\n`,
+      );
+    });
+
+  program
+    .command('ui')
+    .description(
+      'Start a local interactive web UI to browse cassette interactions, token profiles, and diffs',
+    )
+    .requiredOption('--cassette <path>', 'Primary cassette file path (.yaml or .json)')
+    .option('--compare <path>', 'Optional second cassette file to view side-by-side diffs')
+    .option('--port <port>', 'HTTP port for local UI server (default: 4318)', '4318')
+    .action(
+      async (opts: { cassette: string; compare?: string; port: string }) => {
+        const port = Number(opts.port);
+        if (!Number.isInteger(port) || port < 0) {
+          throw new Error(`Invalid --port "${opts.port}".`);
+        }
+        const handle = await startUiServer({
+          cassettePath: opts.cassette,
+          comparePath: opts.compare,
+          port,
+        });
+        process.stdout.write(
+          `${pc.green('mcp-vcr UI running')} at ${pc.cyan(handle.url)}\nPress Ctrl+C to stop.\n`,
+        );
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            void handle.close().then(() => resolve());
+          };
+          process.once('SIGINT', done);
+          process.once('SIGTERM', done);
+        });
       },
     );
 

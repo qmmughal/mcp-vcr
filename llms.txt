@@ -1,66 +1,60 @@
 # mcp-vcr
 
-> VCR / Polly.js for Model Context Protocol (MCP) servers — a zero-config TypeScript CLI record-and-replay proxy, secret redactor, and CI/CD drift testing harness for stdio JSON-RPC 2.0 MCP servers.
+> VCR / Polly.js for Model Context Protocol (MCP) servers — a zero-config TypeScript CLI record-and-replay proxy, chaos fault injector, token bloat profiler, secret redactor, and CI/CD drift testing harness for stdio and Streamable HTTP/SSE MCP servers.
 
 Repository: https://github.com/qmmughal/mcp-vcr
 License: MIT
+Version: 0.2.0
 Runtime: Node.js >= 20 (ESM, TypeScript)
 Install / Run: `npx mcp-vcr`
 
 ## Core Purpose
-Testing MCP servers and MCP-powered AI agent clients in CI/CD is normally slow, flaky, and expensive because it requires live credentials, external APIs, or LLM token calls. `mcp-vcr` solves this by sitting transparently between any MCP client and any stdio MCP server (written in Node.js, Python, Go, Rust, etc.) to record deterministic YAML/JSON cassettes, replay them offline in tests, and detect schema or response drift against live servers in CI.
+Testing MCP servers and MCP-powered AI agent clients in CI/CD is normally slow, flaky, and expensive because it requires live credentials, external APIs, or LLM token calls. `mcp-vcr` sits transparently between any MCP client (Claude Desktop, Cursor, Windsurf, custom agents, or Vitest/Jest tests) and any stdio or Streamable HTTP/SSE MCP server (Node.js, Python, Go, Rust) to record deterministic YAML/JSON cassettes, replay them offline (with optional chaos fault injection), and verify live servers against cassettes in CI.
 
 ## CLI Commands
 
-### 1. Record live MCP traffic
-`mcp-vcr record --cassette <path> [--redact <keys>] [--strict] -- <server-command> [server-args...]`
-- Spawns `<server-command>` with `stdio: ['pipe', 'pipe', 'inherit']`.
-- Forwards every raw JSON-RPC 2.0 line transparently without altering live traffic.
-- Records request/response pairs into YAML (`.yaml`/`.yml`) or JSON (`.json`) cassettes.
-- Automatically masks Bearer tokens, API keys (`sk-`, `ghp_`, `AKIA...`, etc.), JWTs, URL passwords, default sensitive keys (`password`, `token`, `apiKey`, `authorization`, `secret`), and custom `--redact` comma-separated keys with `<REDACTED>`.
-- `--strict`: restricts recording to standard MCP methods (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get`, `resources/templates/list`) and exits non-zero on malformed frames or unanswered requests.
+### 1. Record (`mcp-vcr record`)
+`mcp-vcr record --cassette <path> [--redact <keys>] [--strict] [--target <url> --port <n>] -- <server-command> [server-args...]`
+- Proxies `stdio` or Streamable HTTP/SSE (`--target`) traffic and saves redacted request/response pairs + `durationMs` into YAML or JSON cassettes.
+- Automatically masks Bearer tokens, API keys (`sk-`, `ghp_`, `AKIA...`, etc.), JWTs, URL passwords, default sensitive keys (`password`, `token`, `apiKey`, `authorization`, `secret`), and custom `--redact` keys with `<REDACTED>`.
 
-### 2. Replay recorded cassettes offline
-`mcp-vcr replay --cassette <path> [--mode <strict|fuzzy>] [--latency <ms>] [--fail-on-miss]`
-- Does NOT spawn the real MCP server.
-- Reads the cassette and responds to `stdin` JSON-RPC requests on `stdout`, remapping each response `id` to match the live request `id`.
-- Ignores JSON-RPC notifications (such as `notifications/initialized`).
-- `--mode strict` (default): matches on `method` + deep-sorted canonicalized `params`. Returns JSON-RPC `-32601` (unrecorded method) or `-32602` (unmatched params) on misses.
-- `--mode fuzzy`: tries strict match first, then falls back to `method` + `params.name` (`tools/call`, `prompts/get`) or `method` + `params.uri` (`resources/read`), ideal when arguments contain dynamic timestamps or UUIDs.
-- `--latency <ms>`: simulates realistic tool execution latency.
-- `--fail-on-miss`: exits with code `1` on close if any request missed the cassette.
+### 2. Replay (`mcp-vcr replay`)
+`mcp-vcr replay --cassette <path> [--mode <strict|fuzzy>] [--latency <ms>] [--fail-on-miss] [--port <n>] [--fail-rate <0..1>] [--chaos-seed <n>] [--inject-error <rule>] [--timeout-tool <rule>]`
+- Serves recorded responses offline over `stdio` or Streamable HTTP (`--port <n>`), remapping response `id` to match live request `id`.
+- `strict` mode matches `method` + deep-sorted canonical `params`; `fuzzy` mode matches `method` + `params.name` (`tools/call`, `prompts/get`) or `params.uri` (`resources/read`).
+- Supports deterministic chaos fault injection (`--fail-rate`, `--chaos-seed`, `--inject-error <target|*>:<code>:<message>`, `--timeout-tool <target|*>:<ms>`).
 
-### 3. Verify live server against a cassette (CI drift detection)
-`mcp-vcr verify --cassette <path> [--ignore-fields <fields>] [--timeout <ms>] -- <server-command> [server-args...]`
-- Spawns the live MCP server and replays every recorded interaction sequentially (automatically sending `notifications/initialized` after `initialize`).
-- Redacts live responses using the cassette's redaction rules so redacted secrets do not trigger false positives or leak in CI logs.
-- Strips `id` plus any field names or dot-paths listed in `--ignore-fields`.
-- Prints a colorized structural and value diff and exits `0` on match or `1` on drift.
+### 3. Verify & Snapshot Update (`mcp-vcr verify`)
+`mcp-vcr verify --cassette <path> [--target <url>] [-u|--update] [--validate-schema] [--ignore-fields <fields>] [--format <text|markdown|junit|json>] [--report-file <path>] [--github-summary] [--timeout <ms>] -- <server-command> [server-args...]`
+- Replays recorded interactions against a live stdio or HTTP (`--target`) MCP server, redacts live responses, strips `id` + `--ignore-fields`, and exits `0` on match or `1` on drift.
+- `-u, --update`: updates drifted responses in place while preserving redaction.
+- `--validate-schema`: enforces MCP JSON-RPC 2.0 schema compliance.
+- `--format` / `--report-file` / `--github-summary`: exports Markdown, JUnit XML, or JSON reports and writes `$GITHUB_STEP_SUMMARY`.
 
-## Supported MCP Methods
-- `initialize`
-- `tools/list`
-- `tools/call`
-- `resources/list`
-- `resources/read`
-- `resources/templates/list`
-- `prompts/list`
-- `prompts/get`
+### 4. Inspect (`mcp-vcr inspect`)
+`mcp-vcr inspect --cassette <path> [--token-budget <n>] [--json]`
+- Profiles byte sizes, `tools/list` schema token overhead, per-interaction estimated LLM tokens, context-bloat warnings, latency percentiles (`min`/`avg`/`p95`/`max`), and `<REDACTED>` counts.
 
-## Programmatic TypeScript Exports
-`import { recordSession, replaySession, verifySession, loadCassette, saveCassette, createRedactor, CassetteMatcher, LineBufferedJsonRpcParser } from 'mcp-vcr';`
+### 5. Secret Leak Audit (`mcp-vcr audit`)
+`mcp-vcr audit --cassette <path> [--redact <keys>] [--fix] [--json]`
+- Scans cassettes for unredacted secrets and exits `1` on leaks (ideal for pre-commit and CI gates), or auto-redacts in place with `--fix`.
 
-## Key Repository Files
-- CLI Entrypoint: https://github.com/qmmughal/mcp-vcr/blob/main/src/cli.ts
-- Recorder Proxy: https://github.com/qmmughal/mcp-vcr/blob/main/src/recorder.ts
-- Offline Replayer: https://github.com/qmmughal/mcp-vcr/blob/main/src/replayer.ts
-- CI Drift Verifier: https://github.com/qmmughal/mcp-vcr/blob/main/src/verifier.ts
-- Canonical & Fuzzy Matcher: https://github.com/qmmughal/mcp-vcr/blob/main/src/matcher.ts
-- Secret Redactor: https://github.com/qmmughal/mcp-vcr/blob/main/src/redactor.ts
-- Stream Framing Parser: https://github.com/qmmughal/mcp-vcr/blob/main/src/framing.ts
-- Demo Server & Sample Cassette: https://github.com/qmmughal/mcp-vcr/tree/main/examples
+### 6. MCP Schema Lint (`mcp-vcr lint`)
+`mcp-vcr lint --cassette <path> [--strict] [--json]`
+- Validates JSON-RPC 2.0 envelopes and MCP method schemas (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get`).
 
-## Frequently Asked Questions
-- **Does `mcp-vcr` work with Python, Go, or Rust MCP servers?** Yes. Because `mcp-vcr` proxies newline-delimited JSON-RPC 2.0 over `stdio`, it works with any MCP server regardless of implementation language.
-- **Are secrets exposed during live recording?** No. Live `stdin`/`stdout` traffic is forwarded untouched so the server receives real credentials, while only the saved cassette on disk has secrets masked with `<REDACTED>`.
-- **How do I test MCP servers with dynamic timestamps or UUIDs?** Use `--mode fuzzy` during `replay` and `--ignore-fields timestamp,requestId` during `verify`.
+### 7. Client Config Wrapper (`mcp-vcr wrap` / `unwrap`)
+`mcp-vcr wrap --config <path> --server <name> --cassette <path> [--redact <keys>] [--strict]`
+`mcp-vcr unwrap --config <path> --server <name>`
+- Safely wraps and restores `mcpServers[name]` inside `claude_desktop_config.json`, `.cursor/mcp.json`, or Windsurf configs.
+
+### 8. Interactive Web UI (`mcp-vcr ui`)
+`mcp-vcr ui --cassette <path> [--compare <path>] [--port 4318]`
+- Launches a local zero-dependency dark-mode SPA to inspect interactions, `<REDACTED>` pills, schema lint issues, and side-by-side diffs.
+
+## Reusable GitHub Action (`action.yml`)
+`uses: qmmughal/mcp-vcr@v0.2.0` with `cassette`, `command` or `target`, `ignore-fields`, `validate-schema`, `format`, and `report-file` inputs.
+
+## Programmatic Exports
+- Core (`mcp-vcr`): `recordSession`, `replaySession`, `verifySession`, `recordHttpSession`, `replayHttpSession`, `inspectCassette`, `auditCassette`, `validateCassetteSchema`, `wrapClientConfig`, `unwrapClientConfig`, `startUiServer`, `ChaosEngine`, `createRedactor`, `CassetteMatcher`, `LineBufferedJsonRpcParser`.
+- Testing (`mcp-vcr/testing`): `createReplayClient`, `assertCassetteMatch`, `mcpVcrMatchers`.

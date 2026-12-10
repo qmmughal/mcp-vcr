@@ -1,6 +1,6 @@
 {
   "name": "mcp-vcr",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "VCR / Polly.js for Model Context Protocol (MCP) servers — zero-config stdio record-and-replay proxy, secret redaction, and CI drift testing harness.",
   "type": "module",
   "license": "MIT",
@@ -25,13 +25,18 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "files": [
     "dist",
     "README.md",
     "LICENSE",
-    "llms.txt"
+    "llms.txt",
+    "action.yml"
   ],
   "keywords": [
     "mcp",

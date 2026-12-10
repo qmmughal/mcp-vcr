@@ -1,4 +1,5 @@
 import { loadCassette } from './cassette.js';
+import { ChaosEngine } from './chaos.js';
 import {
   LineBufferedJsonRpcParser,
   isJsonRpcNotification,
@@ -39,6 +40,7 @@ export async function replaySession(
   const failOnMiss = options.failOnMiss ?? false;
 
   const matcher = new CassetteMatcher(cassette.interactions, mode);
+  const chaos = new ChaosEngine(options.chaos);
   const parser = new LineBufferedJsonRpcParser();
 
   let totalRequests = 0;
@@ -48,10 +50,11 @@ export async function replaySession(
   let writeChain = Promise.resolve();
   const inFlight: Set<Promise<void>> = new Set();
 
-  const scheduleWrite = (response: JsonRpcResponse) => {
+  const scheduleWrite = (response: JsonRpcResponse, extraDelayMs = 0) => {
+    const totalDelay = latencyMs + extraDelayMs;
     const task = (async () => {
-      if (latencyMs > 0) {
-        await delay(latencyMs);
+      if (totalDelay > 0) {
+        await delay(totalDelay);
       }
       writeChain = writeChain.then(() => {
         output.write(serializeJsonRpc(response));
@@ -96,13 +99,19 @@ export async function replaySession(
 
       totalRequests++;
       const req = item.message;
+      const chaosOutcome = chaos.evaluate(req);
+      if (chaosOutcome.injectedError) {
+        scheduleWrite(chaosOutcome.injectedError, chaosOutcome.delayMs);
+        continue;
+      }
+
       const result = matcher.match(req);
 
       if (result.matched) {
         matchedRequests++;
         const cloned = deepClone(result.interaction.response);
         cloned.id = req.id;
-        scheduleWrite(cloned);
+        scheduleWrite(cloned, chaosOutcome.delayMs);
       } else {
         missedRequests++;
         const code = result.methodExists ? -32602 : -32601;
@@ -124,7 +133,7 @@ export async function replaySession(
             },
           },
         };
-        scheduleWrite(missResponse);
+        scheduleWrite(missResponse, chaosOutcome.delayMs);
       }
     }
   };

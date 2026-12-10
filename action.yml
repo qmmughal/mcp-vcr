@@ -1,0 +1,77 @@
+name: "MCP VCR Verify"
+description: "Run deterministic MCP contract verification and schema drift detection against recorded cassettes in CI."
+author: "Qaiser Mehmood (qmmughal)"
+
+branding:
+  icon: "check-circle"
+  color: "blue"
+
+inputs:
+  cassette:
+    description: "Path to the recorded MCP cassette (.yaml or .json)"
+    required: true
+  command:
+    description: "Target stdio MCP server command and arguments (e.g. 'node dist/server.js')"
+    required: false
+  target:
+    description: "Target Streamable HTTP / SSE MCP server URL"
+    required: false
+  ignore-fields:
+    description: "Comma-separated volatile field names or dot-paths to ignore"
+    required: false
+  validate-schema:
+    description: "Validate live responses against the MCP JSON-RPC 2.0 schema (true/false)"
+    required: false
+    default: "false"
+  format:
+    description: "Report format: text, markdown, junit, or json"
+    required: false
+    default: "markdown"
+  report-file:
+    description: "Optional file path to save the verification report"
+    required: false
+  node-version:
+    description: "Node.js version to use"
+    required: false
+    default: "20"
+
+outputs:
+  exit-code:
+    description: "Exit code returned by mcp-vcr verify (0 on match, 1 on drift)"
+    value: ${{ steps.run-verify.outputs.exit_code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Run mcp-vcr verify
+      id: run-verify
+      shell: bash
+      run: |
+        set +e
+        ARGS=(verify --cassette "${{ inputs.cassette }}" --format "${{ inputs.format }}" --github-summary)
+        if [ -n "${{ inputs.ignore-fields }}" ]; then
+          ARGS+=(--ignore-fields "${{ inputs.ignore-fields }}")
+        fi
+        if [ "${{ inputs.validate-schema }}" = "true" ]; then
+          ARGS+=(--validate-schema)
+        fi
+        if [ -n "${{ inputs.report-file }}" ]; then
+          ARGS+=(--report-file "${{ inputs.report-file }}")
+        fi
+        if [ -n "${{ inputs.target }}" ]; then
+          ARGS+=(--target "${{ inputs.target }}")
+          npx -y mcp-vcr "${ARGS[@]}"
+        elif [ -n "${{ inputs.command }}" ]; then
+          npx -y mcp-vcr "${ARGS[@]}" -- ${{ inputs.command }}
+        else
+          echo "::error::Either 'command' or 'target' input must be provided."
+          exit 1
+        fi
+        STATUS=$?
+        echo "exit_code=$STATUS" >> "$GITHUB_OUTPUT"
+        exit "$STATUS"

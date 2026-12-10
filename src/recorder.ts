@@ -21,8 +21,10 @@ const RECORDABLE_SET = new Set<string>(RECORDABLE_MCP_METHODS);
 
 interface PendingInteraction {
   orderIndex: number;
+  startedAt: number;
   request: JsonRpcRequest;
   response?: JsonRpcResponse;
+  durationMs?: number;
 }
 
 export async function recordSession(
@@ -61,6 +63,7 @@ export async function recordSession(
         method: entry.request.method,
         request: redactor.redact(entry.request),
         response: redactor.redact(entry.response),
+        ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
       });
     }
 
@@ -100,6 +103,7 @@ export async function recordSession(
         if (shouldRecord) {
           const entry: PendingInteraction = {
             orderIndex: orderedEntries.length,
+            startedAt: Date.now(),
             request: item.message,
           };
           orderedEntries.push(entry);
@@ -128,6 +132,7 @@ export async function recordSession(
         const pending = pendingById.get(key);
         if (pending) {
           pending.response = item.message;
+          pending.durationMs = Math.max(0, Date.now() - pending.startedAt);
           pendingById.delete(key);
         }
       }

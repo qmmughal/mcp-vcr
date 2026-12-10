@@ -1,12 +1,15 @@
 import pc from 'picocolors';
-import { loadCassette } from './cassette.js';
+import { loadCassette, saveCassette } from './cassette.js';
 import {
   LineBufferedJsonRpcParser,
   isJsonRpcResponse,
   serializeIdKey,
   serializeJsonRpc,
 } from './framing.js';
+import { HttpMcpClient } from './http-transport.js';
 import { createRedactor } from './redactor.js';
+import { writeVerifyReport } from './reporters.js';
+import { validateInteractionSchema } from './schema-validator.js';
 import { spawnMcpServer, terminateChild, type SpawnedMcpChild } from './spawn.js';
 import type {
   CassetteInteraction,
@@ -208,11 +211,15 @@ export function formatDiffReport(result: VerifyResult): string {
 
   lines.push('');
   const summary =
-    result.exitCode === 0
-      ? pc.green(`All ${result.passed}/${result.total} interactions matched.`)
-      : pc.red(
-          `Drift detected: ${result.drifted} of ${result.total} interactions drifted.`,
-        );
+    result.updated !== undefined && result.updated > 0
+      ? pc.cyan(
+          `Updated ${result.updated} cassette interaction(s) (${result.passed}/${result.total} passed).`,
+        )
+      : result.exitCode === 0
+        ? pc.green(`All ${result.passed}/${result.total} interactions matched.`)
+        : pc.red(
+            `Drift detected: ${result.drifted} of ${result.total} interactions drifted.`,
+          );
   lines.push(summary);
   lines.push('');
 
@@ -323,11 +330,33 @@ export async function verifySession(
   const ignoreFields = options.ignoreFields ?? [];
   const timeoutMs = options.timeoutMs ?? 10_000;
   const output = options.output ?? process.stdout;
+  const update = options.update ?? false;
+  const validateSchema = options.validateSchema ?? false;
   const redactor = createRedactor(cassette.meta.redactKeys ?? []);
 
-  const child = spawnMcpServer(options.command, options.args ?? []);
-  const client = new LiveServerClient(child);
+  let child: SpawnedMcpChild | undefined;
+  let client: {
+    sendRequest: (
+      request: JsonRpcRequest,
+      timeout: number,
+    ) => Promise<JsonRpcResponse>;
+    sendNotification: (
+      method: string,
+      params?: Record<string, unknown>,
+    ) => void | Promise<void>;
+  };
+
+  if (options.targetUrl) {
+    client = new HttpMcpClient(options.targetUrl);
+  } else if (options.command) {
+    child = spawnMcpServer(options.command, options.args ?? []);
+    client = new LiveServerClient(child);
+  } else {
+    throw new Error('verifySession requires either command or targetUrl');
+  }
+
   const results: VerifyInteractionResult[] = [];
+  let updatedCount = 0;
 
   try {
     for (let i = 0; i < cassette.interactions.length; i++) {
@@ -344,7 +373,7 @@ export async function verifySession(
         const liveResponse = await client.sendRequest(liveRequest, timeoutMs);
 
         if (interaction.method === 'initialize') {
-          client.sendNotification('notifications/initialized');
+          await client.sendNotification('notifications/initialized');
         }
 
         const redactedLive = redactor.redact(liveResponse);
@@ -355,12 +384,46 @@ export async function verifySession(
         const actualClean = stripIgnoredFields(redactedLive, ignoreFields);
         const diffs = computeDiff(expectedClean, actualClean);
 
+        let schemaErrorText: string | undefined;
+        if (validateSchema) {
+          const schemaIssues = validateInteractionSchema(
+            {
+              method: interaction.method,
+              request: interaction.request,
+              response: redactedLive,
+            },
+            i,
+          ).filter((issue) => issue.severity === 'error');
+          if (schemaIssues.length > 0) {
+            schemaErrorText = schemaIssues
+              .map((s) => `${s.path}: ${s.message}`)
+              .join('; ');
+          }
+        }
+
+        if (update && diffs.length > 0 && !schemaErrorText) {
+          const updatedResponse = structuredClone(redactedLive);
+          updatedResponse.id = interaction.request.id;
+          interaction.response = updatedResponse;
+          updatedCount++;
+          results.push({
+            index: i,
+            method: interaction.method,
+            label,
+            passed: true,
+            diffs: [],
+          });
+          continue;
+        }
+
+        const passed = diffs.length === 0 && !schemaErrorText;
         results.push({
           index: i,
           method: interaction.method,
           label,
-          passed: diffs.length === 0,
+          passed,
           diffs,
+          ...(schemaErrorText ? { error: `Schema violation: ${schemaErrorText}` } : {}),
         });
       } catch (err) {
         results.push({
@@ -374,7 +437,13 @@ export async function verifySession(
       }
     }
   } finally {
-    await terminateChild(child);
+    if (child) {
+      await terminateChild(child);
+    }
+  }
+
+  if (update && updatedCount > 0 && options.cassettePath) {
+    saveCassette(options.cassettePath, cassette);
   }
 
   const passed = results.filter((r) => r.passed).length;
@@ -383,10 +452,17 @@ export async function verifySession(
     total: results.length,
     passed,
     drifted,
+    ...(update ? { updated: updatedCount } : {}),
     exitCode: drifted === 0 ? 0 : 1,
     results,
   };
 
-  output.write(formatDiffReport(verifyResult));
+  writeVerifyReport(verifyResult, {
+    format: options.format,
+    reportFile: options.reportFile,
+    githubSummary: options.githubSummary,
+    output,
+    textFormatter: formatDiffReport,
+  });
   return verifyResult;
 }

@@ -5,14 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-11
+
+### Added
+- **Streamable HTTP & SSE transport support**: `--target <url>` and `--port <n>` across `record`, `replay`, and `verify`, plus a zero-dependency HTTP demo server (`examples/demo-http-server.js`).
+- **Snapshot update mode (`verify --update` / `-u`)**: Refresh drifted cassette responses in place while preserving `<REDACTED>` secret masking.
+- **Reusable GitHub Action (`action.yml`) & CI reporters**: `--format <text|markdown|junit|json>`, `--report-file <path>`, and `--github-summary` (`$GITHUB_STEP_SUMMARY` integration).
+- **Chaos & fault injection**: `--fail-rate`, `--chaos-seed`, `--inject-error <target|*>:<code>:<message>`, and `--timeout-tool <target|*>:<ms>` for deterministic AI agent error-recovery testing.
+- **Client config wrapper (`mcp-vcr wrap` / `unwrap`)**: Auto-wrap and restore `mcpServers` entries in Claude Desktop, Cursor, and Windsurf JSON configs.
+- **First-class test helper API (`mcp-vcr/testing`)**: `createReplayClient`, `assertCassetteMatch`, and `mcpVcrMatchers` (`toMatchMcpCassette`) for Vitest/Node suites.
+- **Cassette inspector & secret auditor (`mcp-vcr inspect`, `mcp-vcr audit`)**: Profile `tools/list` and tool response LLM token bloat, latency percentiles (`durationMs` recorded automatically), and scan/fix unredacted secret leaks (`--fix`).
+- **MCP Spec & JSON Schema validator (`mcp-vcr lint` & `verify --validate-schema`)**: Validate JSON-RPC 2.0 envelopes, tool `inputSchema`, and `content[]` blocks.
+- **Interactive local web UI (`mcp-vcr ui`)**: Browse cassette interactions, token profiles, schema lint results, and side-by-side diffs (`--compare`).
+- **Automated release workflow (`.github/workflows/release.yml`)**: Runs full verification, creates GitHub Releases, and publishes npm packages with provenance on `v*` tags.
+- **Second animated demo GIF (`assets/features-demo.gif`)** showcasing HTTP verify, chaos injection, `--update`, `inspect`, `audit`, `lint`, `wrap`, and Markdown CI summaries.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added
 - Initial public release of `mcp-vcr` under the MIT License.
-- `mcp-vcr record`: Transparent `stdio` JSON-RPC 2.0 proxy that records `initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get`, and `resources/templates/list` into deterministic YAML or JSON cassettes.
-- Automatic secret redaction for Bearer tokens, API keys, JWTs, URL credentials, common secret keys, and custom `--redact` fields.
-- `mcp-vcr replay`: Offline stdio mock server with JSON-RPC `id` remapping, `strict` (deep-sorted canonical `params`) and `fuzzy` (`method` + tool/prompt name or resource URI) matching, `--latency`, and `--fail-on-miss`.
-- `mcp-vcr verify`: CI/CD drift detector that replays cassettes against a live MCP server, ignores `id` and `--ignore-fields`, and prints a colorized diff (exit `0` on match, `1` on drift).
-- Stateful `LineBufferedJsonRpcParser` handling split chunks, multi-byte UTF-8 boundaries, and multi-line buffers.
-- Zero-dependency demo server (`examples/demo-server.js`) and sample cassette (`examples/demo-cassette.yaml`).
-- Unit and integration test suite using `vitest` and GitHub Actions CI matrix (Node 20 & 22).
+- `mcp-vcr record`, `mcp-vcr replay`, and `mcp-vcr verify` over `stdio` JSON-RPC 2.0.
+- Automatic secret redaction for Bearer tokens, API keys, JWTs, URL credentials, and custom `--redact` fields.
+- Zero-dependency demo server (`examples/demo-server.js`), sample cassette (`examples/demo-cassette.yaml`), Vitest test suite, and GitHub Actions CI matrix (Node 20 & 22).
