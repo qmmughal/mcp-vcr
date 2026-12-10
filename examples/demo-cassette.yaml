@@ -1,0 +1,185 @@
+version: 1
+meta:
+  recordedAt: "2026-01-01T00:00:00.000Z"
+  command: "node examples/demo-server.js"
+interactions:
+  - method: initialize
+    request:
+      jsonrpc: "2.0"
+      id: 1
+      method: initialize
+      params:
+        protocolVersion: "2024-11-05"
+        capabilities: {}
+        clientInfo:
+          name: mcp-vcr-demo
+          version: "0.1.0"
+    response:
+      jsonrpc: "2.0"
+      id: 1
+      result:
+        protocolVersion: "2024-11-05"
+        capabilities:
+          tools: {}
+          resources: {}
+          prompts: {}
+        serverInfo:
+          name: mcp-vcr-demo-server
+          version: "0.1.0"
+
+  - method: tools/list
+    request:
+      jsonrpc: "2.0"
+      id: 2
+      method: tools/list
+      params: {}
+    response:
+      jsonrpc: "2.0"
+      id: 2
+      result:
+        tools:
+          - name: echo
+            description: Echoes back the provided message.
+            inputSchema:
+              type: object
+              properties:
+                message:
+                  type: string
+              required:
+                - message
+          - name: get_weather
+            description: Returns deterministic weather data for a city.
+            inputSchema:
+              type: object
+              properties:
+                city:
+                  type: string
+                units:
+                  type: string
+                  enum:
+                    - celsius
+                    - fahrenheit
+              required:
+                - city
+          - name: get_secret_status
+            description: Returns upstream auth status (used to demonstrate redaction).
+            inputSchema:
+              type: object
+              properties:
+                apiKey:
+                  type: string
+              required:
+                - apiKey
+
+  - method: tools/call
+    request:
+      jsonrpc: "2.0"
+      id: 3
+      method: tools/call
+      params:
+        name: echo
+        arguments:
+          message: hello mcp-vcr
+    response:
+      jsonrpc: "2.0"
+      id: 3
+      result:
+        content:
+          - type: text
+            text: '{"echoed":"hello mcp-vcr"}'
+        structuredContent:
+          echoed: hello mcp-vcr
+
+  - method: tools/call
+    request:
+      jsonrpc: "2.0"
+      id: 4
+      method: tools/call
+      params:
+        name: get_weather
+        arguments:
+          city: Tokyo
+          units: celsius
+    response:
+      jsonrpc: "2.0"
+      id: 4
+      result:
+        content:
+          - type: text
+            text: "Tokyo: 22 (sunny)"
+        structuredContent:
+          city: Tokyo
+          units: celsius
+          temperature: 22
+          condition: sunny
+
+  - method: tools/call
+    request:
+      jsonrpc: "2.0"
+      id: 5
+      method: tools/call
+      params:
+        name: get_secret_status
+        arguments:
+          apiKey: <REDACTED>
+    response:
+      jsonrpc: "2.0"
+      id: 5
+      result:
+        content:
+          - type: text
+            text: Authenticated with Bearer <REDACTED>
+        metadata:
+          token: <REDACTED>
+          status: ok
+
+  - method: resources/list
+    request:
+      jsonrpc: "2.0"
+      id: 6
+      method: resources/list
+      params: {}
+    response:
+      jsonrpc: "2.0"
+      id: 6
+      result:
+        resources:
+          - uri: demo://docs/readme
+            name: Demo Readme
+            mimeType: text/plain
+
+  - method: resources/read
+    request:
+      jsonrpc: "2.0"
+      id: 7
+      method: resources/read
+      params:
+        uri: demo://docs/readme
+    response:
+      jsonrpc: "2.0"
+      id: 7
+      result:
+        contents:
+          - uri: demo://docs/readme
+            mimeType: text/plain
+            text: Welcome to mcp-vcr demo server!
+
+  - method: prompts/get
+    request:
+      jsonrpc: "2.0"
+      id: 8
+      method: prompts/get
+      params:
+        name: summarize
+        arguments:
+          topic: MCP testing
+    response:
+      jsonrpc: "2.0"
+      id: 8
+      result:
+        description: Summarize a topic concisely.
+        messages:
+          - role: user
+            content:
+              type: text
+              text: Please summarize MCP testing in 3 bullet points.

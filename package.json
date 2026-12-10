@@ -1,0 +1,80 @@
+{
+  "name": "mcp-vcr",
+  "version": "0.1.0",
+  "description": "VCR / Polly.js for Model Context Protocol (MCP) servers — zero-config stdio record-and-replay proxy, secret redaction, and CI drift testing harness.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Qaiser Mehmood <qmmughal@users.noreply.github.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qmmughal/mcp-vcr.git"
+  },
+  "homepage": "https://github.com/qmmughal/mcp-vcr#readme",
+  "bugs": {
+    "url": "https://github.com/qmmughal/mcp-vcr/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "mcp-vcr": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "llms.txt"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "mcp-testing",
+    "vcr",
+    "pollyjs",
+    "record-replay",
+    "mock-server",
+    "drift-detection",
+    "contract-testing",
+    "secret-redaction",
+    "json-rpc",
+    "stdio",
+    "ai-agents",
+    "llm-testing",
+    "claude-mcp",
+    "ci-cd",
+    "typescript",
+    "cli"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run lint && npm run typecheck && npm run build && npm test"
+  },
+  "dependencies": {
+    "commander": "^13.1.0",
+    "picocolors": "^1.1.1",
+    "yaml": "^2.7.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/node": "^22.13.10",
+    "eslint": "^9.22.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^3.0.8"
+  }
+}
