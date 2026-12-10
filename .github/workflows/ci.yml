@@ -37,3 +37,11 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Smoke-test GitHub Action
+        uses: ./
+        with:
+          cassette: examples/demo-cassette.yaml
+          command: node examples/demo-server.js
+          validate-schema: "true"
+          format: markdown

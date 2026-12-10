@@ -51,7 +51,7 @@ It sits transparently between any MCP client (Claude Desktop, Cursor, Windsurf, 
 | --- | --- | --- |
 | **Streamable HTTP & SSE Transport** | `--target <url>` / `--port <n>` | Record, replay, and verify remote or local HTTP/SSE MCP servers alongside `stdio`. |
 | **Snapshot Update Mode** | `mcp-vcr verify --update` (`-u`) | Refresh drifted cassettes in one command while preserving `<REDACTED>` secret masks. |
-| **Reusable GitHub Action & Reporters** | `uses: qmmughal/mcp-vcr@v0.2.0` / `--format` | Post rich Markdown drift tables to `$GITHUB_STEP_SUMMARY` or export JUnit XML / JSON. |
+| **Reusable GitHub Action & Reporters** | `uses: qmmughal/mcp-vcr@v0.2.1` / `--format` | Post rich Markdown drift tables to `$GITHUB_STEP_SUMMARY` or export JUnit XML / JSON. |
 | **Chaos & Fault Injection** | `--fail-rate`, `--inject-error`, `--timeout-tool` | Test how AI agents recover from rate limits, timeouts, and tool errors deterministically with `--chaos-seed`. |
 | **Client Config Auto-Wrapper** | `mcp-vcr wrap` / `unwrap` | One-command recording wrapper for `claude_desktop_config.json`, `.cursor/mcp.json`, or Windsurf configs. |
 | **First-Class Test Helper API** | `import { createReplayClient } from 'mcp-vcr/testing'` | Write 3-line Vitest / Node tests and `expect(...).toMatchMcpCassette()` assertions. |
@@ -272,7 +272,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: npm ci && npm run build
       - name: Verify MCP server against recorded cassette
-        uses: qmmughal/mcp-vcr@v0.2.0
+        uses: qmmughal/mcp-vcr@v0.2.1
         with:
           cassette: ./tests/cassettes/server.yaml
           command: node ./dist/server.js

@@ -48,6 +48,12 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
 
+    - name: Install and build mcp-vcr
+      shell: bash
+      run: |
+        npm ci --prefix "${{ github.action_path }}" --no-audit --no-fund
+        npm run build --prefix "${{ github.action_path }}"
+
     - name: Run mcp-vcr verify
       id: run-verify
       shell: bash
@@ -65,9 +71,9 @@ runs:
         fi
         if [ -n "${{ inputs.target }}" ]; then
           ARGS+=(--target "${{ inputs.target }}")
-          npx -y mcp-vcr "${ARGS[@]}"
+          node "${{ github.action_path }}/dist/cli.js" "${ARGS[@]}"
         elif [ -n "${{ inputs.command }}" ]; then
-          npx -y mcp-vcr "${ARGS[@]}" -- ${{ inputs.command }}
+          node "${{ github.action_path }}/dist/cli.js" "${ARGS[@]}" -- ${{ inputs.command }}
         else
           echo "::error::Either 'command' or 'target' input must be provided."
           exit 1
