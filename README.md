@@ -4,6 +4,8 @@
 
 **VCR / Polly.js for Model Context Protocol (MCP) servers — deterministic stdio & Streamable HTTP/SSE record-and-replay proxy, chaos fault injection, token bloat profiler, secret redaction, and CI drift detection.**
 
+[![npm version](https://img.shields.io/npm/v/mcp-vcr.svg?logo=npm&color=cb3837)](https://www.npmjs.com/package/mcp-vcr)
+[![npm downloads](https://img.shields.io/npm/dm/mcp-vcr.svg?color=cb3837)](https://www.npmjs.com/package/mcp-vcr)
 [![CI](https://github.com/qmmughal/mcp-vcr/actions/workflows/ci.yml/badge.svg)](https://github.com/qmmughal/mcp-vcr/actions/workflows/ci.yml)
 [![Release](https://github.com/qmmughal/mcp-vcr/actions/workflows/release.yml/badge.svg)](https://github.com/qmmughal/mcp-vcr/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -98,7 +100,7 @@ flowchart LR
 
 | Channel | Command |
 | --- | --- |
-| **npx / npmjs.org** | `npx mcp-vcr --help` |
+| **[npx / npmjs.org](https://www.npmjs.com/package/mcp-vcr)** | `npx mcp-vcr --help` |
 | **GitHub Packages** | `npm install @qmmughal/mcp-vcr --registry=https://npm.pkg.github.com` |
 | **Docker (GHCR)** | `docker run --rm -i ghcr.io/qmmughal/mcp-vcr:latest --help` |
 | **GitHub Release Tarball** | `npm install -g https://github.com/qmmughal/mcp-vcr/releases/download/v0.2.2/mcp-vcr-0.2.2.tgz` |
