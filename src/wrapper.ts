@@ -1,5 +1,51 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+
+export type ClientAppName = 'claude' | 'cursor' | 'windsurf';
+
+export function resolveClientConfigPath(
+  client: ClientAppName,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = os.homedir(),
+): string {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  switch (client) {
+    case 'claude': {
+      if (platform === 'win32') {
+        const appData = env['APPDATA'] ?? p.join(homeDir, 'AppData', 'Roaming');
+        return p.join(appData, 'Claude', 'claude_desktop_config.json');
+      }
+      if (platform === 'darwin') {
+        return p.join(
+          homeDir,
+          'Library',
+          'Application Support',
+          'Claude',
+          'claude_desktop_config.json',
+        );
+      }
+      return p.join(homeDir, '.config', 'Claude', 'claude_desktop_config.json');
+    }
+    case 'cursor':
+      return p.join(homeDir, '.cursor', 'mcp.json');
+    case 'windsurf':
+      return p.join(homeDir, '.codeium', 'windsurf', 'mcp_config.json');
+  }
+}
+
+export function listClientConfigServers(
+  configPath: string,
+): Array<{ name: string; command: string; wrapped: boolean }> {
+  const { config } = readConfig(configPath);
+  const servers = config.mcpServers ?? {};
+  return Object.entries(servers).map(([name, entry]) => ({
+    name,
+    command: entry.command ?? '',
+    wrapped: Boolean(entry._mcpVcrOriginal),
+  }));
+}
 
 export interface McpServerEntry {
   command: string;

@@ -11,6 +11,7 @@ declare module 'vitest' {
 }
 import { loadCassette, saveCassette } from '../src/cassette.js';
 import {
+  formatVerifyHtml,
   formatVerifyJson,
   formatVerifyJunit,
   formatVerifyMarkdown,
@@ -19,10 +20,16 @@ import {
   assertCassetteMatch,
   createReplayClient,
   mcpVcrMatchers,
+  withCassette,
 } from '../src/testing.js';
 import { startUiServer } from '../src/ui-server.js';
-import { verifySession } from '../src/verifier.js';
-import { unwrapClientConfig, wrapClientConfig } from '../src/wrapper.js';
+import { diffCassettes, verifySession } from '../src/verifier.js';
+import {
+  listClientConfigServers,
+  resolveClientConfigPath,
+  unwrapClientConfig,
+  wrapClientConfig,
+} from '../src/wrapper.js';
 
 expect.extend(mcpVcrMatchers);
 
@@ -244,5 +251,101 @@ describe('Wrapper, Snapshot Update, Reporters, Testing API, and UI Server', () =
     } finally {
       await ui.close();
     }
+  });
+
+  it('computes offline cassette diffs, HTML reports, client path auto-detection, and withCassette()', async () => {
+    const dir = createTempDir();
+    const mutatedPath = path.join(dir, 'mutated-diff.yaml');
+    const mutated = loadCassette(DEMO_CASSETTE);
+    (
+      mutated.interactions[3]!.response as {
+        result: { structuredContent: { temperature: number } };
+      }
+    ).result.structuredContent.temperature = 31;
+    saveCassette(mutatedPath, mutated);
+
+    const sameSink = new PassThrough();
+    const sameDiff = diffCassettes({
+      leftPath: DEMO_CASSETTE,
+      rightPath: DEMO_CASSETTE,
+      output: sameSink,
+    });
+    expect(sameDiff.exitCode).toBe(0);
+
+    const htmlSink = new PassThrough();
+    let htmlText = '';
+    htmlSink.on('data', (c: Buffer) => {
+      htmlText += c.toString('utf8');
+    });
+    const changedDiff = diffCassettes({
+      leftPath: DEMO_CASSETTE,
+      rightPath: mutatedPath,
+      format: 'html',
+      output: htmlSink,
+    });
+    expect(changedDiff.exitCode).toBe(1);
+    expect(changedDiff.drifted).toBe(1);
+    expect(htmlText).toContain('<!DOCTYPE html>');
+    expect(htmlText).toContain('Drift detected');
+    expect(formatVerifyHtml(changedDiff)).toContain('badge-fail');
+
+    // Client config path resolution & server listing
+    expect(
+      resolveClientConfigPath(
+        'claude',
+        'win32',
+        { APPDATA: 'C:\\Users\\demo\\AppData\\Roaming' },
+        'C:\\Users\\demo',
+      ),
+    ).toContain('claude_desktop_config.json');
+    expect(
+      resolveClientConfigPath('claude', 'darwin', {}, '/Users/demo'),
+    ).toBe('/Users/demo/Library/Application Support/Claude/claude_desktop_config.json');
+    expect(
+      resolveClientConfigPath('cursor', 'linux', {}, '/home/demo'),
+    ).toBe('/home/demo/.cursor/mcp.json');
+    expect(
+      resolveClientConfigPath('windsurf', 'linux', {}, '/home/demo'),
+    ).toBe('/home/demo/.codeium/windsurf/mcp_config.json');
+
+    const cfgPath = path.join(dir, 'mcp.json');
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        mcpServers: {
+          a: { command: 'node', args: ['a.js'] },
+          b: {
+            command: 'npx',
+            args: ['-y', 'mcp-vcr', 'record'],
+            _mcpVcrOriginal: { command: 'python', args: ['b.py'] },
+          },
+        },
+      }),
+      'utf8',
+    );
+    expect(listClientConfigServers(cfgPath)).toEqual([
+      { name: 'a', command: 'node', wrapped: false },
+      { name: 'b', command: 'python', wrapped: false },
+    ].map((x) => (x.name === 'b' ? { name: 'b', command: 'npx', wrapped: true } : x)));
+
+    // withCassette() scoped helper
+    const echoed = await withCassette(
+      { cassettePath: DEMO_CASSETTE, mode: 'strict', failOnMiss: true },
+      async (client) => {
+        const res = await client.callTool('echo', { message: 'hello mcp-vcr' });
+        return (res as { result: { structuredContent: { echoed: string } } })
+          .result.structuredContent.echoed;
+      },
+    );
+    expect(echoed).toBe('hello mcp-vcr');
+
+    await expect(
+      withCassette(
+        { cassettePath: DEMO_CASSETTE, mode: 'strict', failOnMiss: true },
+        async (client) => {
+          await client.callTool('nonexistent', {});
+        },
+      ),
+    ).rejects.toThrow(/missed request/i);
   });
 });

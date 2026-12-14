@@ -12,8 +12,10 @@ import { writeVerifyReport } from './reporters.js';
 import { validateInteractionSchema } from './schema-validator.js';
 import { spawnMcpServer, terminateChild, type SpawnedMcpChild } from './spawn.js';
 import type {
+  Cassette,
   CassetteInteraction,
   DiffEntry,
+  DiffOptions,
   JsonRpcRequest,
   JsonRpcResponse,
   VerifyInteractionResult,
@@ -465,4 +467,109 @@ export async function verifySession(
     textFormatter: formatDiffReport,
   });
   return verifyResult;
+}
+
+/**
+ * Offline cassette-to-cassette diff (compares two recorded cassettes without spawning a server).
+ */
+export function diffCassettes(options: DiffOptions): VerifyResult {
+  const left: Cassette | undefined =
+    options.left ??
+    (options.leftPath ? loadCassette(options.leftPath) : undefined);
+  const right: Cassette | undefined =
+    options.right ??
+    (options.rightPath ? loadCassette(options.rightPath) : undefined);
+
+  if (!left || !right) {
+    throw new Error('diffCassettes requires both left/leftPath and right/rightPath');
+  }
+
+  const ignoreFields = options.ignoreFields ?? [];
+  const output = options.output ?? process.stdout;
+  const maxLen = Math.max(left.interactions.length, right.interactions.length);
+  const results: VerifyInteractionResult[] = [];
+
+  for (let i = 0; i < maxLen; i++) {
+    const exp = left.interactions[i];
+    const act = right.interactions[i];
+
+    if (!exp && act) {
+      results.push({
+        index: i,
+        method: act.method,
+        label: formatInteractionLabel(act),
+        passed: false,
+        diffs: [],
+        error: `Extra interaction #${i + 1} present only in right cassette`,
+      });
+      continue;
+    }
+
+    if (exp && !act) {
+      results.push({
+        index: i,
+        method: exp.method,
+        label: formatInteractionLabel(exp),
+        passed: false,
+        diffs: [],
+        error: `Missing interaction #${i + 1} in right cassette`,
+      });
+      continue;
+    }
+
+    if (!exp || !act) continue;
+
+    const label = formatInteractionLabel(exp);
+    const diffs: DiffEntry[] = [];
+
+    if (exp.method !== act.method) {
+      diffs.push({
+        path: '$.method',
+        kind: 'value_mismatch',
+        expected: exp.method,
+        actual: act.method,
+      });
+    }
+
+    diffs.push(
+      ...computeDiff(
+        stripIgnoredFields(exp.request, ignoreFields),
+        stripIgnoredFields(act.request, ignoreFields),
+        '$.request',
+      ),
+      ...computeDiff(
+        stripIgnoredFields(exp.response, ignoreFields),
+        stripIgnoredFields(act.response, ignoreFields),
+        '$.response',
+      ),
+    );
+
+    results.push({
+      index: i,
+      method: exp.method,
+      label,
+      passed: diffs.length === 0,
+      diffs,
+    });
+  }
+
+  const passed = results.filter((r) => r.passed).length;
+  const drifted = results.length - passed;
+  const diffResult: VerifyResult = {
+    total: results.length,
+    passed,
+    drifted,
+    exitCode: drifted === 0 ? 0 : 1,
+    results,
+  };
+
+  writeVerifyReport(diffResult, {
+    format: options.format,
+    reportFile: options.reportFile,
+    githubSummary: options.githubSummary,
+    output,
+    textFormatter: formatDiffReport,
+  });
+
+  return diffResult;
 }

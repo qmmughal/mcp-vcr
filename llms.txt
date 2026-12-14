@@ -4,7 +4,7 @@
 
 Repository: https://github.com/qmmughal/mcp-vcr
 License: MIT
-Version: 0.2.2
+Version: 0.3.0
 Runtime: Node.js >= 20 (ESM, TypeScript)
 Install / Run: `npx mcp-vcr`
 
@@ -19,17 +19,21 @@ Testing MCP servers and MCP-powered AI agent clients in CI/CD is normally slow, 
 - Automatically masks Bearer tokens, API keys (`sk-`, `ghp_`, `AKIA...`, etc.), JWTs, URL passwords, default sensitive keys (`password`, `token`, `apiKey`, `authorization`, `secret`), and custom `--redact` keys with `<REDACTED>`.
 
 ### 2. Replay (`mcp-vcr replay`)
-`mcp-vcr replay --cassette <path> [--mode <strict|fuzzy>] [--latency <ms>] [--fail-on-miss] [--port <n>] [--fail-rate <0..1>] [--chaos-seed <n>] [--inject-error <rule>] [--timeout-tool <rule>]`
-- Serves recorded responses offline over `stdio` or Streamable HTTP (`--port <n>`), remapping response `id` to match live request `id`.
+`mcp-vcr replay --cassette <path> [--mode <strict|fuzzy>] [--latency <ms>] [--fail-on-miss] [--port <n>] [--sse] [--fail-rate <0..1>] [--chaos-seed <n>] [--jitter <ms>] [--inject-error <rule>] [--timeout-tool <rule>]`
+- Serves recorded responses offline over `stdio` or Streamable HTTP/SSE (`--port <n>`, `--sse`), remapping response `id` to match live request `id`.
 - `strict` mode matches `method` + deep-sorted canonical `params`; `fuzzy` mode matches `method` + `params.name` (`tools/call`, `prompts/get`) or `params.uri` (`resources/read`).
-- Supports deterministic chaos fault injection (`--fail-rate`, `--chaos-seed`, `--inject-error <target|*>:<code>:<message>`, `--timeout-tool <target|*>:<ms>`).
+- Supports deterministic chaos fault injection (`--fail-rate`, `--chaos-seed`, `--jitter`, `--inject-error <target|*>:<code>:<message>`, `--timeout-tool <target|*>:<ms>`).
 
 ### 3. Verify & Snapshot Update (`mcp-vcr verify`)
-`mcp-vcr verify --cassette <path> [--target <url>] [-u|--update] [--validate-schema] [--ignore-fields <fields>] [--format <text|markdown|junit|json>] [--report-file <path>] [--github-summary] [--timeout <ms>] -- <server-command> [server-args...]`
+`mcp-vcr verify --cassette <path> [--target <url>] [-u|--update] [--validate-schema] [--ignore-fields <fields>] [--format <text|markdown|junit|json|html>] [--report-file <path>] [--github-summary] [--timeout <ms>] -- <server-command> [server-args...]`
 - Replays recorded interactions against a live stdio or HTTP (`--target`) MCP server, redacts live responses, strips `id` + `--ignore-fields`, and exits `0` on match or `1` on drift.
 - `-u, --update`: updates drifted responses in place while preserving redaction.
 - `--validate-schema`: enforces MCP JSON-RPC 2.0 schema compliance.
-- `--format` / `--report-file` / `--github-summary`: exports Markdown, JUnit XML, or JSON reports and writes `$GITHUB_STEP_SUMMARY`.
+- `--format` / `--report-file` / `--github-summary`: exports Markdown, JUnit XML, JSON, or HTML reports and writes `$GITHUB_STEP_SUMMARY`.
+
+### 4. Offline Diff (`mcp-vcr diff`)
+`mcp-vcr diff <cassetteA> <cassetteB> [--ignore-fields <fields>] [--format <text|markdown|junit|json|html>] [--report-file <path>] [--github-summary]`
+- Compares two recorded cassettes offline and outputs structured diffs.
 
 ### 4. Inspect (`mcp-vcr inspect`)
 `mcp-vcr inspect --cassette <path> [--token-budget <n>] [--json]`
@@ -43,10 +47,10 @@ Testing MCP servers and MCP-powered AI agent clients in CI/CD is normally slow, 
 `mcp-vcr lint --cassette <path> [--strict] [--json]`
 - Validates JSON-RPC 2.0 envelopes and MCP method schemas (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get`).
 
-### 7. Client Config Wrapper (`mcp-vcr wrap` / `unwrap`)
-`mcp-vcr wrap --config <path> --server <name> --cassette <path> [--redact <keys>] [--strict]`
-`mcp-vcr unwrap --config <path> --server <name>`
-- Safely wraps and restores `mcpServers[name]` inside `claude_desktop_config.json`, `.cursor/mcp.json`, or Windsurf configs.
+### 8. Client Config Wrapper (`mcp-vcr wrap` / `unwrap`)
+`mcp-vcr wrap [--config <path> | --client <claude|cursor|windsurf>] [--list] [--server <name> --cassette <path>] [--redact <keys>] [--strict]`
+`mcp-vcr unwrap [--config <path> | --client <claude|cursor|windsurf>] --server <name>`
+- Auto-detects Claude Desktop, Cursor, and Windsurf config paths, lists servers with `--list`, and safely wraps/restores `mcpServers[name]`.
 
 ### 8. Interactive Web UI (`mcp-vcr ui`)
 `mcp-vcr ui --cassette <path> [--compare <path>] [--port 4318]`
@@ -64,4 +68,4 @@ Testing MCP servers and MCP-powered AI agent clients in CI/CD is normally slow, 
 
 ## Programmatic Exports
 - Core (`mcp-vcr`): `recordSession`, `replaySession`, `verifySession`, `recordHttpSession`, `replayHttpSession`, `inspectCassette`, `auditCassette`, `validateCassetteSchema`, `wrapClientConfig`, `unwrapClientConfig`, `startUiServer`, `ChaosEngine`, `createRedactor`, `CassetteMatcher`, `LineBufferedJsonRpcParser`.
-- Testing (`mcp-vcr/testing`): `createReplayClient`, `assertCassetteMatch`, `mcpVcrMatchers`.
+- Testing (`mcp-vcr/testing`): `createReplayClient`, `withCassette`, `assertCassetteMatch`, `mcpVcrMatchers`.

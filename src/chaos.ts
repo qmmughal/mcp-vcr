@@ -99,6 +99,7 @@ export interface ChaosEvaluation {
 
 export class ChaosEngine {
   private readonly failRate: number;
+  private readonly jitterMs: number;
   private readonly injectErrors: ChaosErrorRule[];
   private readonly timeoutTools: ChaosTimeoutRule[];
   private readonly rand: () => number;
@@ -110,7 +111,14 @@ export class ChaosEngine {
         `Invalid --fail-rate "${failRate}". Expected a number between 0 and 1.`,
       );
     }
+    const jitterMs = options.jitterMs ?? 0;
+    if (!Number.isFinite(jitterMs) || jitterMs < 0) {
+      throw new Error(
+        `Invalid --jitter "${jitterMs}". Expected a non-negative number.`,
+      );
+    }
     this.failRate = failRate;
+    this.jitterMs = jitterMs;
     this.injectErrors = options.injectErrors ?? [];
     this.timeoutTools = options.timeoutTools ?? [];
     this.rand =
@@ -127,6 +135,9 @@ export class ChaosEngine {
       if (targets.has(rule.target)) {
         delayMs = Math.max(delayMs, rule.delayMs);
       }
+    }
+    if (this.jitterMs > 0) {
+      delayMs += Math.floor(this.rand() * (this.jitterMs + 1));
     }
 
     for (const rule of this.injectErrors) {

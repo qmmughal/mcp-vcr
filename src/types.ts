@@ -121,11 +121,12 @@ export interface ChaosTimeoutRule {
 export interface ChaosOptions {
   failRate?: number;
   seed?: number;
+  jitterMs?: number;
   injectErrors?: ChaosErrorRule[];
   timeoutTools?: ChaosTimeoutRule[];
 }
 
-export type ReportFormat = 'text' | 'markdown' | 'junit' | 'json';
+export type ReportFormat = 'text' | 'markdown' | 'junit' | 'json' | 'html';
 
 export interface InteractionProfile {
   index: number;
@@ -256,5 +257,18 @@ export interface HttpReplayOptions {
   mode?: MatchMode;
   latencyMs?: number;
   failOnMiss?: boolean;
+  sse?: boolean;
   chaos?: ChaosOptions;
+}
+
+export interface DiffOptions {
+  leftPath?: string;
+  rightPath?: string;
+  left?: Cassette;
+  right?: Cassette;
+  ignoreFields?: string[];
+  format?: ReportFormat;
+  reportFile?: string;
+  githubSummary?: boolean;
+  output?: Writable;
 }

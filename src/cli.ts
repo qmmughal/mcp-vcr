@@ -28,8 +28,14 @@ import {
 } from './schema-validator.js';
 import type { MatchMode, ReportFormat } from './types.js';
 import { startUiServer } from './ui-server.js';
-import { verifySession } from './verifier.js';
-import { unwrapClientConfig, wrapClientConfig } from './wrapper.js';
+import { diffCassettes, verifySession } from './verifier.js';
+import {
+  listClientConfigServers,
+  resolveClientConfigPath,
+  unwrapClientConfig,
+  wrapClientConfig,
+  type ClientAppName,
+} from './wrapper.js';
 
 function parseCommaList(raw?: string): string[] {
   if (!raw) return [];
@@ -43,6 +49,36 @@ function collectRepeatable(value: string, previous: string[]): string[] {
   return [...previous, value];
 }
 
+function isReportFormat(value: string): value is ReportFormat {
+  return (
+    value === 'text' ||
+    value === 'markdown' ||
+    value === 'junit' ||
+    value === 'json' ||
+    value === 'html'
+  );
+}
+
+function resolveTargetConfigPath(opts: {
+  config?: string;
+  client?: string;
+}): string {
+  if (opts.config) return opts.config;
+  if (opts.client) {
+    if (
+      opts.client !== 'claude' &&
+      opts.client !== 'cursor' &&
+      opts.client !== 'windsurf'
+    ) {
+      throw new Error(
+        `Invalid --client "${opts.client}". Expected claude, cursor, or windsurf.`,
+      );
+    }
+    return resolveClientConfigPath(opts.client as ClientAppName);
+  }
+  throw new Error('Provide either --config <path> or --client <claude|cursor|windsurf>.');
+}
+
 export function buildCli(): Command {
   const program = new Command();
 
@@ -51,7 +87,7 @@ export function buildCli(): Command {
     .description(
       'Zero-config CLI record-and-replay proxy, chaos tester, and CI drift harness for MCP servers',
     )
-    .version('0.2.2')
+    .version('0.3.0')
     .enablePositionalOptions();
 
   program
@@ -160,13 +196,23 @@ export function buildCli(): Command {
       'Serve replay over Streamable HTTP on this local port instead of stdio',
     )
     .option(
+      '--sse',
+      'Respond with text/event-stream (SSE) payloads in HTTP replay mode',
+      false,
+    )
+    .option(
       '--fail-rate <rate>',
       'Chaos mode: probability (0..1) of injecting a JSON-RPC error',
       '0',
     )
     .option(
       '--chaos-seed <seed>',
-      'Deterministic PRNG seed for reproducible --fail-rate chaos runs',
+      'Deterministic PRNG seed for reproducible --fail-rate and --jitter chaos runs',
+    )
+    .option(
+      '--jitter <ms>',
+      'Chaos mode: add random 0..ms latency jitter per request',
+      '0',
     )
     .option(
       '--inject-error <rule>',
@@ -187,8 +233,10 @@ export function buildCli(): Command {
         latency: string;
         failOnMiss?: boolean;
         port?: string;
+        sse?: boolean;
         failRate: string;
         chaosSeed?: string;
+        jitter: string;
         injectError: string[];
         timeoutTool: string[];
       }) => {
@@ -209,6 +257,12 @@ export function buildCli(): Command {
             `Invalid --fail-rate "${opts.failRate}". Expected a number between 0 and 1.`,
           );
         }
+        const jitterMs = Number(opts.jitter);
+        if (!Number.isFinite(jitterMs) || jitterMs < 0) {
+          throw new Error(
+            `Invalid --jitter "${opts.jitter}". Expected a non-negative number.`,
+          );
+        }
         const seed =
           opts.chaosSeed !== undefined ? Number(opts.chaosSeed) : undefined;
         if (seed !== undefined && !Number.isFinite(seed)) {
@@ -217,6 +271,7 @@ export function buildCli(): Command {
 
         const chaos = {
           failRate,
+          jitterMs,
           ...(seed !== undefined ? { seed } : {}),
           injectErrors: parseInjectErrorRules(opts.injectError),
           timeoutTools: parseTimeoutToolRules(opts.timeoutTool),
@@ -233,6 +288,7 @@ export function buildCli(): Command {
             mode: opts.mode as MatchMode,
             latencyMs,
             failOnMiss: Boolean(opts.failOnMiss),
+            sse: Boolean(opts.sse),
             chaos,
           });
           process.stdout.write(
@@ -288,7 +344,7 @@ export function buildCli(): Command {
     )
     .option(
       '--format <format>',
-      'Report output format: text, markdown, junit, or json',
+      'Report output format: text, markdown, junit, json, or html',
       'text',
     )
     .option(
@@ -322,14 +378,9 @@ export function buildCli(): Command {
           validateSchema?: boolean;
         },
       ) => {
-        if (
-          opts.format !== 'text' &&
-          opts.format !== 'markdown' &&
-          opts.format !== 'junit' &&
-          opts.format !== 'json'
-        ) {
+        if (!isReportFormat(opts.format)) {
           throw new Error(
-            `Invalid --format "${opts.format}". Expected text, markdown, junit, or json.`,
+            `Invalid --format "${opts.format}". Expected text, markdown, junit, json, or html.`,
           );
         }
 
@@ -458,27 +509,102 @@ export function buildCli(): Command {
     });
 
   program
+    .command('diff')
+    .description(
+      'Compare two recorded cassettes offline and report drift (text, markdown, junit, json, or html)',
+    )
+    .argument('<cassetteA>', 'Baseline cassette file path')
+    .argument('<cassetteB>', 'Comparison cassette file path')
+    .option(
+      '--ignore-fields <fields>',
+      'Comma-separated field names or dot-paths to ignore during diffing',
+    )
+    .option(
+      '--format <format>',
+      'Report output format: text, markdown, junit, json, or html',
+      'text',
+    )
+    .option('--report-file <path>', 'Write formatted diff report to a file')
+    .option(
+      '--github-summary',
+      'Append Markdown summary to $GITHUB_STEP_SUMMARY',
+      false,
+    )
+    .action(
+      (
+        cassetteA: string,
+        cassetteB: string,
+        opts: {
+          ignoreFields?: string;
+          format: string;
+          reportFile?: string;
+          githubSummary?: boolean;
+        },
+      ) => {
+        if (!isReportFormat(opts.format)) {
+          throw new Error(
+            `Invalid --format "${opts.format}". Expected text, markdown, junit, json, or html.`,
+          );
+        }
+        const res = diffCassettes({
+          leftPath: cassetteA,
+          rightPath: cassetteB,
+          ignoreFields: parseCommaList(opts.ignoreFields),
+          format: opts.format,
+          reportFile: opts.reportFile,
+          githubSummary: Boolean(opts.githubSummary),
+        });
+        process.exitCode = res.exitCode;
+      },
+    );
+
+  program
     .command('wrap')
     .description(
       'Wrap an MCP server entry in Claude Desktop / Cursor / Windsurf config to record live traffic',
     )
-    .requiredOption('--config <path>', 'Path to claude_desktop_config.json or .cursor/mcp.json')
-    .requiredOption('--server <name>', 'Server key inside mcpServers')
-    .requiredOption('--cassette <path>', 'Output cassette path for recorded session')
+    .option('--config <path>', 'Path to claude_desktop_config.json or .cursor/mcp.json')
+    .option(
+      '--client <client>',
+      'Auto-detect config path for client: claude, cursor, or windsurf',
+    )
+    .option('--server <name>', 'Server key inside mcpServers')
+    .option('--cassette <path>', 'Output cassette path for recorded session')
+    .option('--list', 'List servers in the client config without modifying it', false)
     .option('--redact <keys>', 'Comma-separated keys to redact during recording')
     .option('--strict', 'Enable --strict recording mode', false)
     .option('--bin <command>', 'mcp-vcr executable override (default: npx)')
     .action(
       (opts: {
-        config: string;
-        server: string;
-        cassette: string;
+        config?: string;
+        client?: string;
+        server?: string;
+        cassette?: string;
+        list?: boolean;
         redact?: string;
         strict?: boolean;
         bin?: string;
       }) => {
+        const configPath = resolveTargetConfigPath(opts);
+        if (opts.list) {
+          const servers = listClientConfigServers(configPath);
+          if (servers.length === 0) {
+            process.stdout.write(`No mcpServers found in ${configPath}\n`);
+            return;
+          }
+          for (const srv of servers) {
+            const state = srv.wrapped ? pc.yellow('[wrapped]') : pc.green('[raw]');
+            process.stdout.write(`  ${state} ${pc.bold(srv.name)} -> ${srv.command}\n`);
+          }
+          return;
+        }
+        if (!opts.server || !opts.cassette) {
+          throw new Error(
+            'wrap requires --server <name> and --cassette <path> (or pass --list).',
+          );
+        }
         const res = wrapClientConfig({
-          configPath: opts.config,
+          configPath,
           serverName: opts.server,
           cassettePath: opts.cassette,
           redactKeys: parseRedactKeys(opts.redact),
@@ -496,11 +622,16 @@ export function buildCli(): Command {
     .description(
       'Restore an MCP server entry previously wrapped with mcp-vcr wrap',
     )
-    .requiredOption('--config <path>', 'Path to claude_desktop_config.json or .cursor/mcp.json')
+    .option('--config <path>', 'Path to claude_desktop_config.json or .cursor/mcp.json')
+    .option(
+      '--client <client>',
+      'Auto-detect config path for client: claude, cursor, or windsurf',
+    )
     .requiredOption('--server <name>', 'Server key inside mcpServers')
-    .action((opts: { config: string; server: string }) => {
+    .action((opts: { config?: string; client?: string; server: string }) => {
+      const configPath = resolveTargetConfigPath(opts);
       const res = unwrapClientConfig({
-        configPath: opts.config,
+        configPath,
         serverName: opts.server,
       });
       process.stdout.write(

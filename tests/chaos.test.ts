@@ -113,4 +113,28 @@ describe('Chaos & Fault Injection', () => {
     expect(lines[1].id).toBe('echo-1');
     expect(lines[1].result.structuredContent.echoed).toBe('hello mcp-vcr');
   });
+
+  it('produces deterministic seeded latency jitter via jitterMs', () => {
+    const req = {
+      jsonrpc: '2.0' as const,
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'echo', arguments: { message: 'hi' } },
+    };
+
+    const sampleJitter = (seed: number) => {
+      const engine = new ChaosEngine({ jitterMs: 100, seed });
+      return Array.from({ length: 5 }, () => engine.evaluate(req).delayMs);
+    };
+
+    const run1 = sampleJitter(99);
+    const run2 = sampleJitter(99);
+    expect(run1).toEqual(run2);
+    for (const d of run1) {
+      expect(d).toBeGreaterThanOrEqual(0);
+      expect(d).toBeLessThanOrEqual(100);
+    }
+    expect(new Set(run1).size).toBeGreaterThan(1);
+    expect(() => new ChaosEngine({ jitterMs: -1 })).toThrow();
+  });
 });

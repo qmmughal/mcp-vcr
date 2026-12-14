@@ -132,6 +132,37 @@ export function createReplayClient(
 }
 
 /**
+ * Runs an async test callback against an in-memory replay client and guarantees
+ * clean teardown (and optional failOnMiss assertion) when the callback finishes.
+ */
+export async function withCassette<T>(
+  options: ReplayClientOptions,
+  fn: (client: ReplayTestClient) => Promise<T>,
+): Promise<T> {
+  const client = createReplayClient(options);
+  let callbackError: unknown;
+  let resultValue: T | undefined;
+
+  try {
+    resultValue = await fn(client);
+  } catch (err) {
+    callbackError = err;
+  }
+
+  const replayResult = await client.close();
+  if (callbackError !== undefined) {
+    throw callbackError;
+  }
+  if (options.failOnMiss && replayResult.exitCode !== 0) {
+    throw new Error(
+      `Replay session had ${replayResult.missedRequests} missed request(s) (failOnMiss=true)`,
+    );
+  }
+
+  return resultValue as T;
+}
+
+/**
  * Verifies a live stdio or HTTP MCP server against a cassette and throws a
  * detailed error on drift. Designed for Vitest / CI test suites.
  */

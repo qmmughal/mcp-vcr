@@ -53,7 +53,7 @@ It sits transparently between any MCP client (Claude Desktop, Cursor, Windsurf, 
 | --- | --- | --- |
 | **Streamable HTTP & SSE Transport** | `--target <url>` / `--port <n>` | Record, replay, and verify remote or local HTTP/SSE MCP servers alongside `stdio`. |
 | **Snapshot Update Mode** | `mcp-vcr verify --update` (`-u`) | Refresh drifted cassettes in one command while preserving `<REDACTED>` secret masks. |
-| **Reusable GitHub Action & Reporters** | `uses: qmmughal/mcp-vcr@v0.2.2` / `--format` | Post rich Markdown drift tables to `$GITHUB_STEP_SUMMARY` or export JUnit XML / JSON. |
+| **Reusable GitHub Action & Reporters** | `uses: qmmughal/mcp-vcr@v0.3.0` / `--format` | Post rich Markdown drift tables to `$GITHUB_STEP_SUMMARY` or export JUnit XML, JSON, or standalone HTML reports. |
 | **Chaos & Fault Injection** | `--fail-rate`, `--inject-error`, `--timeout-tool` | Test how AI agents recover from rate limits, timeouts, and tool errors deterministically with `--chaos-seed`. |
 | **Client Config Auto-Wrapper** | `mcp-vcr wrap` / `unwrap` | One-command recording wrapper for `claude_desktop_config.json`, `.cursor/mcp.json`, or Windsurf configs. |
 | **First-Class Test Helper API** | `import { createReplayClient } from 'mcp-vcr/testing'` | Write 3-line Vitest / Node tests and `expect(...).toMatchMcpCassette()` assertions. |
@@ -103,8 +103,8 @@ flowchart LR
 | **[npx / npmjs.org](https://www.npmjs.com/package/mcp-vcr)** | `npx mcp-vcr --help` |
 | **GitHub Packages** | `npm install @qmmughal/mcp-vcr --registry=https://npm.pkg.github.com` |
 | **Docker (GHCR)** | `docker run --rm -i ghcr.io/qmmughal/mcp-vcr:latest --help` |
-| **GitHub Release Tarball** | `npm install -g https://github.com/qmmughal/mcp-vcr/releases/download/v0.2.2/mcp-vcr-0.2.2.tgz` |
-| **GitHub Actions Marketplace** | `uses: qmmughal/mcp-vcr@v0.2.2` |
+| **GitHub Release Tarball** | `npm install -g https://github.com/qmmughal/mcp-vcr/releases/download/v0.3.0/mcp-vcr-0.3.0.tgz` |
+| **GitHub Actions Marketplace** | `uses: qmmughal/mcp-vcr@v0.3.0` |
 
 ---
 
@@ -187,28 +187,31 @@ mcp-vcr record --cassette <path> [--redact <keys>] [--strict] [--target <url> --
 ### `mcp-vcr replay`
 
 ```bash
-mcp-vcr replay --cassette <path> [--mode <strict|fuzzy>] [--latency <ms>] [--fail-on-miss] [--port <n>] [--fail-rate <0..1>] [--chaos-seed <n>] [--inject-error <rule>] [--timeout-tool <rule>]
+mcp-vcr replay --cassette <path> [--mode <strict|fuzzy>] [--latency <ms>] [--fail-on-miss] [--port <n>] [--sse] [--fail-rate <0..1>] [--chaos-seed <n>] [--jitter <ms>] [--inject-error <rule>] [--timeout-tool <rule>]
 ```
 
 - `--mode <strict|fuzzy>`: `strict` (default) matches `method` + deep-sorted canonical `params`; `fuzzy` falls back to `method` + `params.name` (`tools/call`, `prompts/get`) or `method` + `params.uri` (`resources/read`).
 - `--latency <ms>`: Simulated response delay in milliseconds.
 - `--fail-on-miss`: Exits `1` on close if any request missed the cassette.
-- `--port <n>`: Serve replay over Streamable HTTP on `127.0.0.1:<n>` instead of `stdio`.
-- `--fail-rate <0..1>` + `--chaos-seed <n>`: Reproducibly inject JSON-RPC `-32000` failures.
+- `--port <n>` / `--sse`: Serve replay over Streamable HTTP on `127.0.0.1:<n>` (responding with `text/event-stream` SSE payloads when `--sse` or `Accept: text/event-stream` is set).
+- `--fail-rate <0..1>` + `--chaos-seed <n>` + `--jitter <ms>`: Reproducibly inject JSON-RPC `-32000` failures and `0..ms` latency jitter.
 - `--inject-error "<toolOrMethod|*>:<code>:<message>"`: Force a specific JSON-RPC error on matching tool/method calls (repeatable).
 - `--timeout-tool "<toolOrMethod|*>:<ms>"`: Inject extra per-tool latency (repeatable).
 
-### `mcp-vcr verify`
+### `mcp-vcr verify` & `mcp-vcr diff`
 
 ```bash
-mcp-vcr verify --cassette <path> [--target <url>] [-u|--update] [--validate-schema] [--ignore-fields <fields>] [--format <text|markdown|junit|json>] [--report-file <path>] [--github-summary] [--timeout <ms>] -- <server-command> [server-args...]
+mcp-vcr verify --cassette <path> [--target <url>] [-u|--update] [--validate-schema] [--ignore-fields <fields>] [--format <text|markdown|junit|json|html>] [--report-file <path>] [--github-summary] [--timeout <ms>] -- <server-command> [server-args...]
+
+# Compare two recorded cassettes offline
+mcp-vcr diff <cassetteA> <cassetteB> [--ignore-fields <fields>] [--format <text|markdown|junit|json|html>] [--report-file <path>] [--github-summary]
 ```
 
 - `--target <url>`: Verify a live Streamable HTTP / SSE server URL instead of spawning a stdio child process.
 - `-u, --update`: Refresh drifted cassette responses in place (preserving secret redaction).
 - `--validate-schema`: Also validate live responses against the MCP JSON-RPC 2.0 schema.
 - `--ignore-fields <fields>`: Comma-separated field names or dot-paths (e.g. `timestamp,result.meta.traceId`) excluded from diffing.
-- `--format <text|markdown|junit|json>`, `--report-file <path>`, `--github-summary`: Export reports or append a Markdown summary to `$GITHUB_STEP_SUMMARY`.
+- `--format <text|markdown|junit|json|html>`, `--report-file <path>`, `--github-summary`: Export reports (including standalone dark-mode HTML) or append a Markdown summary to `$GITHUB_STEP_SUMMARY`.
 
 ### `mcp-vcr inspect`, `audit`, `lint`, `wrap`, `unwrap`, and `ui`
 
@@ -222,9 +225,10 @@ mcp-vcr audit --cassette ./cassettes/server.yaml [--redact <keys>] [--fix] [--js
 # Validate MCP JSON-RPC 2.0 tool/resource/prompt schemas
 mcp-vcr lint --cassette ./cassettes/server.yaml [--strict] [--json]
 
-# Wrap & restore Claude Desktop / Cursor / Windsurf MCP server entries for 1-click recording
-mcp-vcr wrap --config ~/.cursor/mcp.json --server github --cassette ./cassettes/github.yaml --redact apiKey
-mcp-vcr unwrap --config ~/.cursor/mcp.json --server github
+# Auto-detect Claude Desktop / Cursor / Windsurf config, list servers, or wrap/restore for 1-click recording
+mcp-vcr wrap --client cursor --list
+mcp-vcr wrap --client cursor --server github --cassette ./cassettes/github.yaml --redact apiKey
+mcp-vcr unwrap --client cursor --server github
 
 # Launch interactive local web UI (and optional side-by-side cassette diff)
 mcp-vcr ui --cassette ./cassettes/v1.yaml [--compare ./cassettes/v2.yaml] [--port 4318]
@@ -239,21 +243,18 @@ Write deterministic Vitest / Node tests against cassettes in 5 lines without spa
 ```ts
 import { expect } from 'vitest';
 import {
-  createReplayClient,
+  withCassette,
   assertCassetteMatch,
   mcpVcrMatchers,
 } from 'mcp-vcr/testing';
 
 expect.extend(mcpVcrMatchers);
 
-// 1. Offline replay in unit tests
-const client = createReplayClient({
-  cassettePath: './cassettes/weather.yaml',
-  mode: 'fuzzy',
-  failOnMiss: true,
-});
-const weather = await client.callTool('get_weather', { city: 'Tokyo' });
-await client.close();
+// 1. Offline replay in unit tests with automatic cleanup
+const weather = await withCassette(
+  { cassettePath: './cassettes/weather.yaml', mode: 'fuzzy', failOnMiss: true },
+  (client) => client.callTool('get_weather', { city: 'Tokyo' }),
+);
 
 // 2. Contract verification in integration tests
 await assertCassetteMatch({
@@ -286,7 +287,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: npm ci && npm run build
       - name: Verify MCP server against recorded cassette
-        uses: qmmughal/mcp-vcr@v0.2.2
+        uses: qmmughal/mcp-vcr@v0.3.0
         with:
           cassette: ./tests/cassettes/server.yaml
           command: node ./dist/server.js

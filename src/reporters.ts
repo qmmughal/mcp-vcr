@@ -109,6 +109,93 @@ export function formatVerifyJson(result: VerifyResult): string {
   return `${JSON.stringify(result, null, 2)}\n`;
 }
 
+export function formatVerifyHtml(result: VerifyResult): string {
+  const esc = escapeXml;
+  const statusClass = result.exitCode === 0 ? 'badge-pass' : 'badge-fail';
+  const statusTitle =
+    result.exitCode === 0
+      ? `All ${result.passed}/${result.total} interactions matched`
+      : `Drift detected (${result.drifted}/${result.total} failed)`;
+
+  const rows = result.results
+    .map((item) => {
+      const badge = item.passed
+        ? '<span class="pill ok">PASS</span>'
+        : '<span class="pill err">FAIL</span>';
+      const detail = esc(summarizeDiff(item.diffs, item.error));
+      return `<tr><td>${item.index + 1}</td><td><code>${esc(item.label)}</code></td><td>${badge}</td><td>${detail}</td></tr>`;
+    })
+    .join('\n      ');
+
+  const diffCards = result.results
+    .filter((r) => !r.passed)
+    .map((item) => {
+      const errBlock = item.error
+        ? `<div class="diff-err">Error: ${esc(item.error)}</div>`
+        : '';
+      const diffLines = item.diffs
+        .map((d) => {
+          const exp =
+            d.kind !== 'extra_key'
+              ? `<div class="diff-exp">- expected: ${esc(JSON.stringify(d.expected))}</div>`
+              : '';
+          const act =
+            d.kind !== 'missing_key'
+              ? `<div class="diff-act">+ actual:   ${esc(JSON.stringify(d.actual))}</div>`
+              : '';
+          return `<div class="diff-entry"><div class="diff-path">${esc(d.path)} <span>[${esc(d.kind)}]</span></div>${exp}${act}</div>`;
+        })
+        .join('');
+      return `<div class="card"><div class="card-h">#${item.index + 1} ${esc(item.label)}</div>${errBlock}${diffLines}</div>`;
+    })
+    .join('\n  ');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>mcp-vcr Drift Report</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e; --green:#3fb950; --red:#f85149; --yellow:#d29922; }
+    body { margin:0; padding:28px; font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--fg); }
+    .wrap { max-width:980px; margin:0 auto; }
+    h1 { margin:0 0 8px; font-size:22px; }
+    .summary { display:flex; gap:12px; align-items:center; margin-bottom:20px; flex-wrap:wrap; }
+    .badge-pass { color:var(--green); font-weight:700; }
+    .badge-fail { color:var(--red); font-weight:700; }
+    table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--border); border-radius:8px; overflow:hidden; margin-bottom:22px; }
+    th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--border); font-size:13px; }
+    th { color:var(--muted); font-weight:600; background:#1c2128; }
+    .pill { padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; border:1px solid; }
+    .pill.ok { color:var(--green); border-color:var(--green); }
+    .pill.err { color:var(--red); border-color:var(--red); }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:8px; margin-bottom:14px; overflow:hidden; }
+    .card-h { padding:10px 14px; font-weight:700; font-size:13px; border-bottom:1px solid var(--border); background:#1c2128; }
+    .diff-entry { padding:10px 14px; border-bottom:1px solid var(--border); font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+    .diff-path { color:var(--yellow); margin-bottom:4px; }
+    .diff-exp { color:var(--red); }
+    .diff-act { color:var(--green); }
+    .diff-err { padding:10px 14px; color:var(--red); font-family:monospace; font-size:12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>mcp-vcr Verification Report</h1>
+    <div class="summary"><span class="${statusClass}">${esc(statusTitle)}</span><span>Total: ${result.total} | Passed: ${result.passed} | Drifted: ${result.drifted}</span></div>
+    <table>
+      <thead><tr><th>#</th><th>Interaction</th><th>Status</th><th>Details</th></tr></thead>
+      <tbody>
+      ${rows}
+      </tbody>
+    </table>
+    ${diffCards}
+  </div>
+</body>
+</html>
+`;
+}
+
 export function writeVerifyReport(
   result: VerifyResult,
   options: {
@@ -131,6 +218,9 @@ export function writeVerifyReport(
       break;
     case 'json':
       rendered = formatVerifyJson(result);
+      break;
+    case 'html':
+      rendered = formatVerifyHtml(result);
       break;
     case 'text':
     default:

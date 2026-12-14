@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+- **Offline Cassette Diff (`mcp-vcr diff <cassetteA> <cassetteB>`)**: Compare two recorded cassettes offline without spawning an MCP server and export `text`, `markdown`, `junit`, `json`, or standalone `html` reports.
+- **Standalone HTML Drift Reports (`--format html`)**: Self-contained dark-mode HTML drift reports for `verify` and `diff`.
+- **Streamable HTTP SSE Replay (`--sse` & `Accept: text/event-stream`)**: `replay --port <n>` now serves `text/event-stream` SSE responses automatically or when `--sse` is passed.
+- **Chaos Latency Jitter (`--jitter <ms>`)**: Deterministic seeded `0..ms` latency jitter in `ChaosEngine` and `mcp-vcr replay`.
+- **Client Config Auto-Detection & Listing (`wrap --client`, `wrap --list`)**: Auto-resolve `claude`, `cursor`, and `windsurf` config paths across Windows, macOS, and Linux, and list configured servers before wrapping.
+- **Scoped Test Helper (`withCassette`)**: Added `withCassette()` in `mcp-vcr/testing` for automatic client teardown and `failOnMiss` assertions.
+- **Node 24 CI Matrix**: Expanded `.github/workflows/ci.yml` to test across Node `20`, `22`, and `24`.
+
 ## [0.2.2] - 2026-12-11
 
 ### Added

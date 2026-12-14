@@ -296,6 +296,38 @@ export async function replayHttpSession(
   const mode = options.mode ?? 'strict';
   const latencyMs = options.latencyMs ?? 0;
   const failOnMiss = options.failOnMiss ?? false;
+  const forceSse = options.sse ?? false;
+
+  const shouldRespondSse = (req: IncomingMessage): boolean => {
+    if (forceSse) return true;
+    const accept = String(req.headers['accept'] ?? '').toLowerCase();
+    return accept.includes('text/event-stream') && !accept.includes('application/json');
+  };
+
+  const sendRpcPayload = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    payload: unknown,
+  ) => {
+    if (shouldRespondSse(req)) {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+      });
+      if (Array.isArray(payload)) {
+        for (const item of payload) {
+          res.write(`event: message\ndata: ${JSON.stringify(item)}\n\n`);
+        }
+      } else {
+        res.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`);
+      }
+      res.end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(payload));
+  };
 
   const matcher = new CassetteMatcher(cassette.interactions, mode);
   const chaos = new ChaosEngine(options.chaos);
@@ -377,8 +409,7 @@ export async function replayHttpSession(
             res.end();
             return;
           }
-          res.writeHead(200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify(responses));
+          sendRpcPayload(req, res, responses);
           return;
         }
 
@@ -414,8 +445,7 @@ export async function replayHttpSession(
         }
 
         const response = await handleRpcRequest(msg);
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(response));
+        sendRpcPayload(req, res, response);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         res.writeHead(400, { 'content-type': 'application/json' });

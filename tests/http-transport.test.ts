@@ -240,4 +240,62 @@ describe('Streamable HTTP & SSE transport', () => {
       await driftServer.stop();
     }
   });
+
+  it('serves SSE text/event-stream responses when sse=true or Accept requests text/event-stream', async () => {
+    const sseReplay = await replayHttpSession({
+      cassettePath: DEMO_CASSETTE,
+      mode: 'strict',
+    });
+
+    try {
+      const res = await fetch(sseReplay.url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'sse-1',
+          method: 'tools/call',
+          params: {
+            name: 'get_weather',
+            arguments: { city: 'Tokyo', units: 'celsius' },
+          },
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const rawSse = await res.text();
+      expect(rawSse).toContain('event: message');
+      const parsed = parseSseJsonRpc(rawSse);
+      expect(parsed).toHaveLength(1);
+      expect((parsed[0] as { id: string }).id).toBe('sse-1');
+    } finally {
+      await sseReplay.close();
+    }
+
+    const forcedSseReplay = await replayHttpSession({
+      cassettePath: DEMO_CASSETTE,
+      sse: true,
+    });
+    try {
+      const res = await fetch(forcedSseReplay.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'sse-2',
+          method: 'tools/list',
+          params: {},
+        }),
+      });
+      expect(res.headers.get('content-type')).toContain('text/event-stream');
+      const parsed = parseSseJsonRpc(await res.text());
+      expect(parsed).toHaveLength(1);
+    } finally {
+      await forcedSseReplay.close();
+    }
+  });
 });
